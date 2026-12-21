@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#0b0914" />
+  <meta
+    name="description"
+    content="Chaos Survivors — атмосферная 2D top-down survival игра: 10 волн, два класса, мини-босс и Владыка Хаоса."
+  />
+  <title>Chaos Survivors</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas" aria-label="Игровое поле Chaos Survivors"></canvas>
+
+    <!-- ============================================================ HUD -->
+    <div id="hud" class="hidden" data-class="archer">
+      <div class="hud-left">
+        <div class="hud-portrait"><span id="hud-class-icon">➶</span></div>
+        <div class="hud-bars">
+          <div class="bar hp-bar">
+            <div class="bar-fill" id="hp-fill"></div>
+            <div class="bar-gloss"></div>
+            <span class="bar-label" id="hp-text">120 / 120</span>
+          </div>
+          <div class="bar xp-bar" id="xp-bar">
+            <div class="bar-fill" id="xp-fill"></div>
+            <span class="bar-label xp-label"><span id="xp-level">Ур. 1</span><span id="xp-text">0 / 55</span></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-wave" id="hud-wave">Волна 1 / 10</div>
+        <div class="hud-sub">
+          <span id="hud-objective">Врагов: 0</span>
+          <span class="hud-dot">•</span>
+          <span id="hud-time">0:00</span>
+        </div>
+        <div class="hud-boss-preview" id="hud-boss-preview">Следующий босс: Мясник Бездны · волна 5</div>
+        <div class="boss-bar hidden" id="boss-bar">
+          <div class="boss-name">
+            <span class="boss-tag" id="boss-title">Босс</span>
+            <span id="boss-name">—</span>
+          </div>
+          <div class="bar boss-hp">
+            <div class="bar-fill" id="boss-fill"></div>
+            <div class="bar-gloss"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-stat" title="Побеждённые враги">
+          <span class="hud-stat-icon">☠</span>
+          <span id="hud-kills">0</span>
+        </div>
+        <button class="icon-btn" id="btn-pause" type="button" aria-label="Пауза" title="Пауза (Esc / P)">
+          <span class="icon-pause"></span>
+        </button>
+        <button class="icon-btn sound-btn" id="btn-sound-hud" type="button" aria-label="Звук" title="Звук (M)">♪</button>
+      </div>
+    </div>
+
+    <!-- Баннер волны / событий -->
+    <div id="banner" class="banner hidden" aria-live="polite">
+      <div class="banner-line"></div>
+      <div class="banner-title" id="banner-title"></div>
+      <div class="banner-sub" id="banner-sub"></div>
+      <div class="banner-line"></div>
+    </div>
+
+    <!-- Виртуальные джойстики (только на сенсорных устройствах) -->
+    <div id="joystick-layer" aria-hidden="true">
+      <div class="stick-zone" id="stick-move-zone">
+        <div class="stick-base" id="stick-move">
+          <div class="stick-ring"></div>
+          <div class="stick-knob" id="stick-move-knob"></div>
+          <span class="stick-label">Движение</span>
+        </div>
+      </div>
+      <div class="stick-zone right" id="stick-aim-zone">
+        <div class="stick-base aim" id="stick-aim">
+          <div class="stick-ring"></div>
+          <div class="stick-knob" id="stick-aim-knob"></div>
+          <span class="stick-label">Прицел · Атака</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================ ГЛАВНОЕ МЕНЮ -->
+    <section id="screen-menu" class="screen menu-screen active">
+      <div class="menu-glow"></div>
+      <div class="menu-content">
+        <div class="menu-eyebrow"><span class="rune">✦</span> 2D TOP-DOWN SURVIVAL <span class="rune">✦</span></div>
+        <h1 class="game-title">
+          <span class="title-chaos">CHAOS</span>
+          <span class="title-survivors">SURVIVORS</span>
+        </h1>
+        <p class="menu-tagline">Десять волн. Два героя. Одна арена, пожираемая Хаосом.</p>
+
+        <div class="mode-select" id="mode-select" role="group" aria-label="Выбор режима">
+          <button class="mode-btn active" type="button" data-select-mode="classic" aria-pressed="true">
+            <span class="mode-name">Classic Mode</span>
+            <span class="mode-desc">10 волн · финальный босс</span>
+          </button>
+          <button class="mode-btn" type="button" data-select-mode="endless" aria-pressed="false">
+            <span class="mode-name">Endless Mode</span>
+            <span class="mode-desc">Бесконечные волны · рекорды</span>
+          </button>
+        </div>
+
+        <div class="menu-actions">
+          <button class="btn btn-primary btn-lg" id="btn-play" type="button">
+            <span class="btn-glow"></span>
+            <span class="btn-text">Начать игру</span>
+          </button>
+          <button class="btn btn-ghost" id="btn-howto" type="button">Как играть</button>
+          <button class="btn btn-ghost sound-btn" id="btn-sound-menu" type="button">Звук: вкл</button>
+        </div>
+
+        <div class="menu-records" id="menu-records">Classic — побед пока нет: одолейте Владыку Хаоса</div>
+        <div class="menu-records menu-records-endless" id="menu-endless-records">Endless — рекордов пока нет: проверьте, сколько волн вы переживёте</div>
+      </div>
+      <div class="menu-footer">
+        <span><b>WASD</b> — движение</span>
+        <span><b>Мышь</b> — прицел</span>
+        <span><b>ЛКМ</b> — атака</span>
+        <span class="menu-footer-touch">На смартфоне — два виртуальных джойстика</span>
+      </div>
+    </section>
+
+    <!-- ============================================================ ВЫБОР КЛАССА -->
+    <section id="screen-class-select" class="screen class-screen hidden">
+      <div class="class-header">
+        <div class="eyebrow" id="class-mode-label">Classic Mode · 10 волн и финальный босс</div>
+        <h2 class="screen-title">Выбери героя</h2>
+        <p class="screen-sub">У каждого класса свои характеристики, механика атаки и уникальные улучшения.</p>
+      </div>
+
+      <div class="class-grid">
+        <!-- Лучник -->
+        <article class="class-card archer" data-class="archer">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-archer" width="260" height="220" aria-label="Лучник"></canvas>
+            <span class="class-role">Дальний бой</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Лучник</h3>
+            <div class="class-epithet">Страж Сумеречного Леса</div>
+            <p class="class-desc">
+              Охотится на врагов с безопасной дистанции. Стреляет стрелами в сторону прицела — держи врагов на расстоянии и не подпускай к себе.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">➶</span> Выстрел стрелой · 1 цель · дальний бой</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Пробивная стрела · Двойной залп
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="archer">
+              <span class="btn-text">Выбрать лучника</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Мечник -->
+        <article class="class-card swordsman" data-class="swordsman">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-swordsman" width="260" height="220" aria-label="Мечник"></canvas>
+            <span class="class-role">Ближний бой</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Мечник</h3>
+            <div class="class-epithet">Павший стражник Цитадели</div>
+            <p class="class-desc">
+              Сокрушает врагов широким взмахом клинка. Удар задевает всех противников в секторе перед собой, отбрасывает их и позволяет пробиваться сквозь толпу. Каждое убийство возвращает 2 здоровья.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">⚔</span> Взмах клинка · сектор 130° · все цели в зоне</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Жажда крови · Сокрушающий удар
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="swordsman">
+              <span class="btn-text">Выбрать мечника</span>
+            </button>
+          </div>
+        </article>
+      </div>
+
+      <div class="class-footer">
+        <button class="btn btn-ghost" id="btn-class-back" type="button">← Назад в меню</button>
+        <span class="class-hint">Управление: <b>WASD</b> + мышь + <b>ЛКМ</b> · на смартфоне — два джойстика</span>
+      </div>
+    </section>
+
+    <!-- ============================================================ МОДАЛКА «КАК ИГРАТЬ» -->
+    <div id="modal-help" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div class="modal-panel">
+        <button class="modal-close" id="btn-help-close" type="button" aria-label="Закрыть">✕</button>
+        <div class="eyebrow">Памятка выжившего</div>
+        <h2 class="screen-title small" id="help-title">Как играть</h2>
+        <div class="help-grid">
+          <div class="help-block">
+            <h4>Компьютер</h4>
+            <ul>
+              <li><b>WASD</b> (или стрелки) — движение.</li>
+              <li><b>Мышь</b> — направление прицела и атаки.</li>
+              <li><b>ЛКМ</b> (удерживайте) — атака.</li>
+              <li><b>Esc / P</b> — пауза, <b>M</b> — звук.</li>
+            </ul>
+          </div>
+          <div class="help-block">
+            <h4>Смартфон и планшет</h4>
+            <ul>
+              <li><b>Левый джойстик</b> — движение.</li>
+              <li><b>Правый джойстик</b> — прицел; удерживайте, чтобы атаковать.</li>
+              <li>Джойстики работают одновременно (мультитач).</li>
+            </ul>
+          </div>
+          <div class="help-block">
+            <h4>Путь к победе</h4>
+            <ul>
+              <li>Переживите <b>10 волн</b>: на 5-й — мини-босс, на 10-й — Владыка Хаоса.</li>
+              <li>Красные и фиолетовые зоны и полосы — <b>телеграфы атак</b>. Успейте выйти из них!</li>
+              <li>После волн <b>2, 4, 6 и 8</b> выбирайте одно из трёх улучшений.</li>
+              <li>Опыт с врагов повышает уровень и немного укрепляет здоровье.</li>
+              <li><b>Endless Mode</b>: волны не заканчиваются после 10-й, каждые 2 уровня — выбор улучшения, боссы каждые 5 волн.</li>
+            </ul>
+          </div>
+          <div class="help-block">
+            <h4>Классы</h4>
+            <ul>
+              <li><b>Лучник</b> — стрелы на расстоянии, выше скорость, меньше здоровья.</li>
+              <li><b>Мечник</b> — широкий взмах по сектору, больше здоровья и урона; каждое убийство возвращает 2 HP.</li>
+              <li>Собирайте <b>изумрудные кристаллы опыта</b> — они сами летят к герою рядом.</li>
+            </ul>
+          </div>
+        </div>
+        <button class="btn btn-primary" id="btn-help-ok" type="button">Понятно</button>
+      </div>
+    </div>
+
+    <!-- ============================================================ ПАУЗА -->
+    <div id="ov-pause" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Пауза">
+      <div class="panel pause-panel">
+        <div class="eyebrow">Передышка</div>
+        <h2 class="screen-title">Пауза</h2>
+        <p class="screen-sub">Игровой процесс приостановлен.</p>
+        <div class="panel-actions">
+          <button class="btn btn-primary" id="btn-resume" type="button"><span class="btn-text">Продолжить</span></button>
+          <button class="btn btn-ghost" id="btn-restart-pause" type="button">Начать заново</button>
+          <button class="btn btn-ghost" id="btn-menu-pause" type="button">В главное меню</button>
+          <button class="btn btn-ghost sound-btn" id="btn-sound-pause" type="button">Звук: вкл</button>
+        </div>
+        <div class="pause-hint"><b>WASD</b> — движение · <b>Мышь</b> — прицел · <b>ЛКМ</b> — атака</div>
+      </div>
+    </div>
+
+    <!-- ============================================================ УЛУЧШЕНИЯ -->
+    <div id="ov-upgrade" class="overlay overlay-upgrade hidden" role="dialog" aria-modal="true" aria-labelledby="upgrade-title">
+      <div class="upgrade-head">
+        <div class="eyebrow" id="upgrade-eyebrow">Этап улучшений</div>
+        <h2 class="screen-title" id="upgrade-title">Выберите улучшение</h2>
+        <p class="screen-sub">Игра на паузе. Награда останется с героем до конца забега.</p>
+      </div>
+      <div class="upgrade-cards" id="upgrade-cards"></div>
+      <div class="upgrade-foot">Нажмите на карту или клавиши <b>1</b> · <b>2</b> · <b>3</b></div>
+    </div>
+
+    <!-- ============================================================ ПОБЕДА -->
+    <div id="ov-victory" class="overlay overlay-result hidden" role="dialog" aria-modal="true" aria-labelledby="victory-title">
+      <div class="panel result-panel victory">
+        <div class="result-rays"></div>
+        <div class="result-emblem victory-emblem">✦</div>
+        <div class="eyebrow">Владыка Хаоса повержен</div>
+        <h2 class="screen-title result-title" id="victory-title">Победа!</h2>
+        <p class="screen-sub" id="victory-sub">Арена снова дышит. Хаос отступил — но лишь на время.</p>
+        <div class="stats-grid" id="victory-stats"></div>
+        <div class="upgrade-summary" id="victory-upgrades"></div>
+        <div class="panel-actions row">
+          <button class="btn btn-primary" id="btn-victory-retry" type="button"><span class="btn-text">Сыграть снова</span></button>
+          <button class="btn btn-ghost" id="btn-victory-class" type="button">Выбор героя</button>
+          <button class="btn btn-ghost" id="btn-victory-menu" type="button">В главное меню</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================ ПОРАЖЕНИЕ -->
+    <div id="ov-defeat" class="overlay overlay-result hidden" role="dialog" aria-modal="true" aria-labelledby="defeat-title">
+      <div class="panel result-panel defeat">
+        <div class="result-emblem defeat-emblem">☠</div>
+        <div class="eyebrow">Хаос поглотил героя</div>
+        <h2 class="screen-title result-title" id="defeat-title">Вы пали</h2>
+        <p class="screen-sub" id="defeat-sub">Волна оказалась сильнее.</p>
+        <div class="stats-grid" id="defeat-stats"></div>
+        <div class="upgrade-summary" id="defeat-upgrades"></div>
+        <div class="panel-actions row">
+          <button class="btn btn-primary" id="btn-defeat-retry" type="button"><span class="btn-text">Возродиться</span></button>
+          <button class="btn btn-ghost" id="btn-defeat-class" type="button">Выбор героя</button>
+          <button class="btn btn-ghost" id="btn-defeat-menu" type="button">В главное меню</button>
+        </div>
+      </div>
+    </div>
+
+    <noscript>
+      <div class="noscript">Для запуска Chaos Survivors включите JavaScript в браузере.</div>
+    </noscript>
+  </div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
