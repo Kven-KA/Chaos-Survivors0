@@ -360,8 +360,6 @@ export class Player {
 
     if (kind === 'arrow') {
       game.combat.fireArrows(this, game);
-    } else if (kind === 'bolt') {
-      game.combat.fireBolts(this, game);
     } else if (kind === 'sphere') {
       if (game.combat && typeof game.combat.mageSphereTick === 'function') {
         game.combat.mageSphereTick(this, game, this.empowered);
@@ -491,12 +489,10 @@ export class Player {
     applyUpgradeToState(this, upgrade);
     this.hp = Math.min(this.hp, this.maxHp);
     this.attackTimer = Math.min(this.attackTimer, this.attackCooldown);
-    if (this.mageElement) {
-      // Пересчитать визуальные параметры сферы после усилений.
-      if (this.sphere) {
-        this.sphere.radius = this.getSphereRadius();
-        this.sphere.attackRadius = this.getSphereAttackRadius();
-      }
+    if (this.sphere) {
+      // Пересчитать параметры сферы после усилений (включая нейтральную стихию).
+      this.sphere.radius = this.getSphereRadius();
+      this.sphere.attackRadius = this.getSphereAttackRadius();
     }
     if (typeof game?.onUpgradeApplied === 'function') game.onUpgradeApplied(upgrade);
   }

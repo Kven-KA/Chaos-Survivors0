@@ -1,7 +1,8 @@
-// Система улучшений: восемь общих улучшений (доступны всем классам)
-// и три сигнатурных/комбинированных улучшения для каждого класса.
-// Пул фильтрует уже взятые одноразовые улучшения; эффекты ограничены
-// разумными потолками STAT_CAPS.
+// Система улучшений: восемь общих улучшений (доступны всем классам),
+// три сигнатурных/комбинированных улучшения для каждого класса,
+// а также классовые и стихийные улучшения управляемой сферы мага.
+// Пул фильтрует несовместимые и уже максимальные улучшения; эффекты
+// ограничены разумными потолками STAT_CAPS.
 
 import { shuffle } from '../core/utils.js';
 import { STAT_CAPS } from './config.js';
@@ -27,10 +28,25 @@ const KNOWN_UPGRADE_IDS = new Set([
   'bloodlust',
   'crushing',
   'titanCleave',
-  // Маг
-  'twinBolt',
-  'arcaneOverload',
-  'novaBurst',
+  // Маг: классовые улучшения сферы
+  'manaWell',
+  'arcaneConduit',
+  'sphereExpansion',
+  'swiftOrbit',
+  // Маг: стихийные улучшения
+  'fireEmbers',
+  'fireBlast',
+  'fireMastery',
+  'staticField',
+  'chainConduit',
+  'stormEye',
+  'stoneskin',
+  'heavyGrip',
+  'earthFortress',
+  // Маг: сигнатурные улучшения сферы
+  'deepReservoir',
+  'greaterSphere',
+  'arcaneResonance',
   // Защитник
   'bulwark',
   'shieldBash',
@@ -52,9 +68,9 @@ const SIGNATURE_CLASS = {
   bloodlust: 'swordsman',
   crushing: 'swordsman',
   titanCleave: 'swordsman',
-  twinBolt: 'mage',
-  arcaneOverload: 'mage',
-  novaBurst: 'mage',
+  deepReservoir: 'mage',
+  greaterSphere: 'mage',
+  arcaneResonance: 'mage',
   bulwark: 'guardian',
   shieldBash: 'guardian',
   fortress: 'guardian',
@@ -88,6 +104,8 @@ function makeUpgrade(id, tag, icon, title, desc, apply, opts = {}) {
     once: !!opts.once,
     signature: !!opts.signature,
     classId: opts.classId || null,
+    requiresSpec: opts.requiresSpec || null,
+    maxStacks: Number.isFinite(opts.maxStacks) ? opts.maxStacks : opts.once ? 1 : Infinity,
     apply(p) {
       apply(p);
       addStack(p, id);
@@ -207,15 +225,9 @@ function buildRangeUpgrade(cls, player) {
       'Общее',
       '➤',
       titleFor('range', cls),
-      `Дальность полёта сгустка +18%, скорость снаряда и радиус взрыва +8%. Сейчас: ${fmt(player.range)} → ${fmt(nextRange)}.`,
+      `Радиус управления сферой +18%. Сейчас: ${fmt(player.range)} → ${fmt(nextRange)}. Сфера сможет отлетать дальше от мага.`,
       (p) => {
         p.range = clampNumber(p.range * 1.18, 0, cap, p.range);
-        if (p.projectileSpeed > 0) {
-          p.projectileSpeed = clampNumber(p.projectileSpeed * 1.08, 0, STAT_CAPS.projectileSpeed, p.projectileSpeed);
-        }
-        if (p.splash > 0) {
-          p.splash = clampNumber(p.splash * 1.08, 0, STAT_CAPS.splash, p.splash);
-        }
       }
     );
   }
@@ -363,6 +375,272 @@ function buildCommonUpgrades(cls, player) {
   return list;
 }
 
+function buildMageUpgrades(cls, player) {
+  if (cls !== 'mage') return [];
+  const list = [];
+  const stacks = player.upgradeStacks || {};
+  const add = (u) => {
+    if (!u) return;
+    u.stacks = stacks[u.id] || 0;
+    list.push(u);
+  };
+
+  if ((player.maxMana || 0) < STAT_CAPS.maxMana - 1e-6) {
+    add(
+      makeUpgrade(
+        'manaWell',
+        'Классовое',
+        '✦',
+        'Источник маны',
+        'Максимум маны +22 и восстановление маны +1.5/с.',
+        (p) => {
+          const before = p.maxMana || 0;
+          p.maxMana = clampNumber(before + 22, 0, STAT_CAPS.maxMana, before);
+          p.mana = clampNumber((p.mana || 0) + (p.maxMana - before), 0, p.maxMana, p.mana || 0);
+          p.manaRegen = clampNumber((p.manaRegen || 0) + 1.5, 0, STAT_CAPS.manaRegen, p.manaRegen || 0);
+        },
+        { classId: 'mage', maxStacks: 3, tone: 'sky' }
+      )
+    );
+  }
+
+  if ((player.manaCostMul || 1) > STAT_CAPS.manaCostMul + 1e-6) {
+    add(
+      makeUpgrade(
+        'arcaneConduit',
+        'Классовое',
+        '⚡',
+        'Магический проводник',
+        'Расход маны при усилении −12% и восстановление маны +1/с.',
+        (p) => {
+          const cur = Number.isFinite(p.manaCostMul) ? p.manaCostMul : 1;
+          p.manaCostMul = clampNumber(cur * 0.88, STAT_CAPS.manaCostMul, 1, cur);
+          p.manaRegen = clampNumber((p.manaRegen || 0) + 1, 0, STAT_CAPS.manaRegen, p.manaRegen || 0);
+        },
+        { classId: 'mage', maxStacks: 2, tone: 'sky' }
+      )
+    );
+  }
+
+  if ((player.sphereAttackRadius || 62) < STAT_CAPS.sphereArea - 1e-6) {
+    add(
+      makeUpgrade(
+        'sphereExpansion',
+        'Классовое',
+        '◎',
+        'Расширение сферы',
+        'Радиус поражения сферы +9 и видимый размер +1.5.',
+        (p) => {
+          p.sphereAttackRadius = clampNumber(
+            (p.sphereAttackRadius || 62) + 9,
+            20,
+            STAT_CAPS.sphereArea,
+            p.sphereAttackRadius || 62
+          );
+          p.sphereRadius = clampNumber((p.sphereRadius || 17) + 1.5, 10, 60, p.sphereRadius || 17);
+        },
+        { classId: 'mage', maxStacks: 3, tone: 'violet' }
+      )
+    );
+  }
+
+  if ((player.sphereTickInterval || 0.42) > 0.2 + 1e-6) {
+    add(
+      makeUpgrade(
+        'swiftOrbit',
+        'Классовое',
+        '≫',
+        'Быстрое вращение',
+        'Интервал импульсов сферы −0.04 с (сфера бьёт чаще).',
+        (p) => {
+          p.sphereTickInterval = clampNumber(
+            (p.sphereTickInterval || 0.42) - 0.04,
+            0.18,
+            1,
+            p.sphereTickInterval || 0.42
+          );
+        },
+        { classId: 'mage', maxStacks: 3, tone: 'teal' }
+      )
+    );
+  }
+
+  return list;
+}
+
+function buildElementUpgrades(player) {
+  if (player.classId !== 'mage') return [];
+  const el = player.mageElement;
+  if (!el) return [];
+  const stacks = player.upgradeStacks || {};
+  const list = [];
+  const add = (u) => {
+    if (!u) return;
+    u.stacks = stacks[u.id] || 0;
+    list.push(u);
+  };
+
+  if (el === 'fire') {
+    if ((player.burnBonus || 0) < 2.4 - 1e-6) {
+      add(
+        makeUpgrade(
+          'fireEmbers',
+          'Огонь',
+          '🔥',
+          'Тлеющие угли',
+          'Каждый тик горения наносит +1.2 плоского урона, длительность горения +0.5 с.',
+          (p) => {
+            p.burnBonus = clampNumber((p.burnBonus || 0) + 1.2, 0, 2.4, p.burnBonus || 0);
+            p.burnDurationBonus = clampNumber((p.burnDurationBonus || 0) + 0.5, 0, 4, p.burnDurationBonus || 0);
+          },
+          { classId: 'mage', requiresSpec: 'fire', maxStacks: 2, tone: 'amber' }
+        )
+      );
+    }
+    if ((player.sphereBurst || 0) < 40 - 1e-6) {
+      add(
+        makeUpgrade(
+          'fireBlast',
+          'Огонь',
+          '✹',
+          'Огненный взрыв',
+          'Каждый импульс сферы наносит +4 плоского урона.',
+          (p) => {
+            p.sphereBurst = clampNumber((p.sphereBurst || 0) + 4, 0, 40, p.sphereBurst || 0);
+          },
+          { classId: 'mage', requiresSpec: 'fire', maxStacks: 3, tone: 'crimson' }
+        )
+      );
+    }
+    add(
+      makeUpgrade(
+        'fireMastery',
+        'Огонь',
+        '☄',
+        'Мастерство пламени',
+        'Каждый тик горения +2 плоского урона и +1 с, а каждый импульс сферы наносит ещё +5 урона.',
+        (p) => {
+          p.burnBonus = clampNumber((p.burnBonus || 0) + 2, 0, 4, p.burnBonus || 0);
+          p.burnDurationBonus = clampNumber((p.burnDurationBonus || 0) + 1, 0, 4, p.burnDurationBonus || 0);
+          p.sphereBurst = clampNumber((p.sphereBurst || 0) + 5, 0, 40, p.sphereBurst || 0);
+        },
+        { classId: 'mage', requiresSpec: 'fire', once: true, tone: 'amber' }
+      )
+    );
+  } else if (el === 'electric') {
+    if ((player.mageStunBonus || 0) < 0.56 - 1e-6) {
+      add(
+        makeUpgrade(
+          'staticField',
+          'Электричество',
+          '⚡',
+          'Статическое поле',
+          'Оглушение от сферы и цепных молний +0.07 с.',
+          (p) => {
+            p.mageStunBonus = clampNumber((p.mageStunBonus || 0) + 0.07, 0, 0.6, p.mageStunBonus || 0);
+          },
+          { classId: 'mage', requiresSpec: 'electric', maxStacks: 2, tone: 'sky' }
+        )
+      );
+    }
+    if ((player.chainBonus || 0) < 4 - 1e-6) {
+      add(
+        makeUpgrade(
+          'chainConduit',
+          'Электричество',
+          '≋',
+          'Проводник молний',
+          'Цепная молния задевает +1 цель, дальность цепи +25.',
+          (p) => {
+            p.chainBonus = clampNumber((p.chainBonus || 0) + 1, 0, 4, p.chainBonus || 0);
+            p.chainRangeBonus = clampNumber((p.chainRangeBonus || 0) + 25, 0, 180, p.chainRangeBonus || 0);
+          },
+          { classId: 'mage', requiresSpec: 'electric', maxStacks: 2, tone: 'sky' }
+        )
+      );
+    }
+    add(
+      makeUpgrade(
+        'stormEye',
+        'Электричество',
+        '🌩',
+        'Око бури',
+        'Цепная молния задевает +2 цели, дальность цепи +40, оглушение +0.05 с.',
+        (p) => {
+          p.chainBonus = clampNumber((p.chainBonus || 0) + 2, 0, 4, p.chainBonus || 0);
+          p.chainRangeBonus = clampNumber((p.chainRangeBonus || 0) + 40, 0, 180, p.chainRangeBonus || 0);
+          p.mageStunBonus = clampNumber((p.mageStunBonus || 0) + 0.05, 0, 0.6, p.mageStunBonus || 0);
+        },
+        { classId: 'mage', requiresSpec: 'electric', once: true, tone: 'violet' }
+      )
+    );
+  } else if (el === 'earth') {
+    if ((player.earthShieldBonus || 0) < 24 - 1e-6) {
+      add(
+        makeUpgrade(
+          'stoneskin',
+          'Земля',
+          '⛰',
+          'Каменная кожа',
+          'Щит за импульс сферы +3 и максимальное здоровье +10.',
+          (p) => {
+            p.earthShieldBonus = clampNumber((p.earthShieldBonus || 0) + 3, 0, 30, p.earthShieldBonus || 0);
+            const before = p.maxHp;
+            p.maxHp = clampNumber(p.maxHp + 10, 1, STAT_CAPS.maxHp, p.maxHp);
+            const added = p.maxHp - before;
+            if (added > 0) p.hp = Math.min(p.maxHp, p.hp + added);
+          },
+          { classId: 'mage', requiresSpec: 'earth', maxStacks: 2, tone: 'teal' }
+        )
+      );
+    }
+    if ((player.earthSlowBonus || 0) < 1.5 - 1e-6) {
+      add(
+        makeUpgrade(
+          'heavyGrip',
+          'Земля',
+          '⛓',
+          'Тяжёлые оковы',
+          'Замедление Земли длится +0.3 с, а здоровье +6.',
+          (p) => {
+            p.earthSlowBonus = clampNumber((p.earthSlowBonus || 0) + 0.3, 0, 2, p.earthSlowBonus || 0);
+            const before = p.maxHp;
+            p.maxHp = clampNumber(p.maxHp + 6, 1, STAT_CAPS.maxHp, p.maxHp);
+            const added = p.maxHp - before;
+            if (added > 0) p.hp = Math.min(p.maxHp, p.hp + added);
+          },
+          { classId: 'mage', requiresSpec: 'earth', maxStacks: 2, tone: 'violet' }
+        )
+      );
+    }
+    add(
+      makeUpgrade(
+        'earthFortress',
+        'Земля',
+        '🛡',
+        'Земная твердыня',
+        'Здоровье +25, получаемый урон −4% и щит за импульс +5.',
+        (p) => {
+          const before = p.maxHp;
+          p.maxHp = clampNumber(p.maxHp + 25, 1, STAT_CAPS.maxHp, p.maxHp);
+          const added = p.maxHp - before;
+          if (added > 0) p.hp = Math.min(p.maxHp, p.hp + added);
+          p.damageReduction = clampNumber(
+            (p.damageReduction || 0) + 0.04,
+            0,
+            STAT_CAPS.damageReduction,
+            p.damageReduction || 0
+          );
+          p.earthShieldBonus = clampNumber((p.earthShieldBonus || 0) + 5, 0, 30, p.earthShieldBonus || 0);
+        },
+        { classId: 'mage', requiresSpec: 'earth', once: true, tone: 'teal' }
+      )
+    );
+  }
+
+  return list;
+}
+
 function buildSignatureUpgrades(cls, player) {
   const list = [];
   const stack = (id) => (player.upgradeStacks && player.upgradeStacks[id]) || 0;
@@ -446,40 +724,52 @@ function buildSignatureUpgrades(cls, player) {
     );
   } else if (cls === 'mage') {
     push(
-      'twinBolt',
+      'deepReservoir',
       'Уникальное',
       '✦',
-      'Двойной сгусток',
-      'Каждая атака выпускает ещё один сгусток веером.',
+      'Глубокий резервуар',
+      'Максимум маны +40, восстановление маны +4/с и расход при усилении −15%.',
       (p) => {
-        p.projectiles = Math.min(8, (p.projectiles || 1) + 1);
+        const before = p.maxMana || 0;
+        p.maxMana = clampNumber(before + 40, 0, STAT_CAPS.maxMana, before);
+        p.mana = clampNumber((p.mana || 0) + (p.maxMana - before), 0, p.maxMana, p.mana || 0);
+        p.manaRegen = clampNumber((p.manaRegen || 0) + 4, 0, STAT_CAPS.manaRegen, p.manaRegen || 0);
+        const cur = Number.isFinite(p.manaCostMul) ? p.manaCostMul : 1;
+        p.manaCostMul = clampNumber(cur * 0.85, STAT_CAPS.manaCostMul, 1, cur);
       }
     );
     push(
-      'arcaneOverload',
+      'greaterSphere',
       'Уникальное',
-      '✹',
-      'Перегрузка взрыва',
-      'Радиус взрыва +45% (не ниже 40) и урон +10%.',
+      '◎',
+      'Великая сфера',
+      'Радиус поражения сферы +16, видимый размер +4 и ещё +15% к радиусу поражения.',
       (p) => {
-        const splash = Number.isFinite(p.splash) ? p.splash : 0;
-        p.splash = clampNumber(splash * 1.45, 40, STAT_CAPS.splash, Math.max(40, splash));
-        p.damage = clampNumber((Number.isFinite(p.damage) ? p.damage : 0) * 1.1, 0, STAT_CAPS.damage, p.damage);
+        p.sphereAttackRadius = clampNumber(
+          (p.sphereAttackRadius || 62) + 16,
+          20,
+          STAT_CAPS.sphereArea,
+          p.sphereAttackRadius || 62
+        );
+        p.sphereRadius = clampNumber((p.sphereRadius || 17) + 4, 10, 60, p.sphereRadius || 17);
+        p.sphereAreaMul = clampNumber((p.sphereAreaMul || 1) + 0.15, 0.5, 3, p.sphereAreaMul || 1);
       }
     );
     push(
-      'novaBurst',
+      'arcaneResonance',
       'Комбинированное',
       '✺',
-      'Вспышка новой',
-      'Комбинация: +1 сгусток, +20% скорости снаряда и +25% радиуса взрыва.',
+      'Магический резонанс',
+      'Комбинация: +6 плоского урона импульса, интервал импульсов −0.05 с и восстановление маны +2/с.',
       (p) => {
-        p.projectiles = Math.min(8, (p.projectiles || 1) + 1);
-        if (Number.isFinite(p.projectileSpeed) && p.projectileSpeed > 0) {
-          p.projectileSpeed = clampNumber(p.projectileSpeed * 1.2, 0, STAT_CAPS.projectileSpeed, p.projectileSpeed);
-        }
-        const splash = Number.isFinite(p.splash) ? p.splash : 0;
-        p.splash = clampNumber(splash * 1.25, 0, STAT_CAPS.splash, splash);
+        p.sphereBurst = clampNumber((p.sphereBurst || 0) + 6, 0, 40, p.sphereBurst || 0);
+        p.sphereTickInterval = clampNumber(
+          (p.sphereTickInterval || 0.42) - 0.05,
+          0.18,
+          1,
+          p.sphereTickInterval || 0.42
+        );
+        p.manaRegen = clampNumber((p.manaRegen || 0) + 2, 0, STAT_CAPS.manaRegen, p.manaRegen || 0);
       }
     );
   } else if (cls === 'guardian') {
@@ -621,16 +911,27 @@ export function isUpgradeCompatible(upgrade, player) {
   return true;
 }
 
+function upgradeMaxStacks(upgrade) {
+  if (Number.isFinite(upgrade.maxStacks) && upgrade.maxStacks > 0) return upgrade.maxStacks;
+  return upgrade.once ? 1 : Infinity;
+}
+
 export function createUpgradePool(player) {
   const cls = player.classId;
   const stacks = player.upgradeStacks || {};
-  const all = [...buildCommonUpgrades(cls, player), ...buildSignatureUpgrades(cls, player)];
+  const all = [
+    ...buildCommonUpgrades(cls, player),
+    ...buildMageUpgrades(cls, player),
+    ...buildElementUpgrades(player),
+    ...buildSignatureUpgrades(cls, player),
+  ];
   const seen = new Set();
   const pool = [];
   for (const u of all) {
     if (!u || seen.has(u.id)) continue;
     if (!isUpgradeCompatible(u, player)) continue;
     const stack = stacks[u.id] || 0;
+    if (stack >= upgradeMaxStacks(u)) continue;
     seen.add(u.id);
     u.stacks = stack;
     pool.push(u);
@@ -638,12 +939,12 @@ export function createUpgradePool(player) {
   return pool;
 }
 
-// Доступные для выбора улучшения: уже взятые одноразовые исключаются.
+// Доступные для выбора улучшения: уже взятые одноразовые и максимальные исключаются.
 function rollableUpgrades(player) {
   return createUpgradePool(player).filter((u) => {
     if (!isUpgradeCompatible(u, player)) return false;
-    if (u.once && ((player.upgradeStacks && player.upgradeStacks[u.id]) || 0) >= 1) return false;
-    return true;
+    const stack = (player.upgradeStacks && player.upgradeStacks[u.id]) || 0;
+    return stack < upgradeMaxStacks(u);
   });
 }
 
@@ -710,10 +1011,24 @@ const SUMMARY_LABELS = {
   bloodlust: 'Жажда крови',
   crushing: 'Сокрушающий удар',
   titanCleave: 'Разрубающий титан',
-  // Маг
-  twinBolt: 'Двойной сгусток',
-  arcaneOverload: 'Перегрузка взрыва',
-  novaBurst: 'Вспышка новой',
+  // Маг: классовые и стихийные улучшения
+  manaWell: 'Источник маны',
+  arcaneConduit: 'Магический проводник',
+  sphereExpansion: 'Расширение сферы',
+  swiftOrbit: 'Быстрое вращение',
+  fireEmbers: 'Тлеющие угли',
+  fireBlast: 'Огненный взрыв',
+  fireMastery: 'Мастерство пламени',
+  staticField: 'Статическое поле',
+  chainConduit: 'Проводник молний',
+  stormEye: 'Око бури',
+  stoneskin: 'Каменная кожа',
+  heavyGrip: 'Тяжёлые оковы',
+  earthFortress: 'Земная твердыня',
+  // Маг: сигнатурные улучшения
+  deepReservoir: 'Глубокий резервуар',
+  greaterSphere: 'Великая сфера',
+  arcaneResonance: 'Магический резонанс',
   // Защитник
   bulwark: 'Несокрушимый щит',
   shieldBash: 'Таранный удар',

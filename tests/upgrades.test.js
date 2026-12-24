@@ -90,9 +90,8 @@ test('пул улучшений мечника: 8 общих + 3 уникаль�
   assert.match(blood.title, /Жажда крови/);
 });
 
-test('пул улучшений остальных четырёх классов: по 8 общих и 3 сигнатурных', () => {
+test('пул улучшений остальных трёх классов: по 8 общих и 3 сигнатурных', () => {
   const expected = {
-    mage: ['twinBolt', 'arcaneOverload', 'novaBurst'],
     guardian: ['bulwark', 'shieldBash', 'fortress'],
     assassin: ['deadlyPrecision', 'shadowDance', 'executioner'],
     support: ['radiantAura', 'sanctuary', 'holyNova'],
@@ -110,6 +109,193 @@ test('пул улучшений остальных четырёх классов
       assert.equal(typeof u.apply, 'function');
     }
   }
+});
+
+test('маг: пул сферы — 8 общих, 4 классовых, 3 стихийных и 3 сигнатурных', () => {
+  const common = [
+    'damage',
+    'speed',
+    'vitality',
+    'attackSpeed',
+    'armor',
+    'regen',
+    'healing',
+    'range',
+  ];
+  const classUpgrades = ['manaWell', 'arcaneConduit', 'sphereExpansion', 'swiftOrbit'];
+  const signatures = ['deepReservoir', 'greaterSphere', 'arcaneResonance'];
+
+  const neutral = createUpgradePool(new Player('mage', 500, 600));
+  assert.deepEqual(
+    neutral.map((u) => u.id),
+    [...common, ...classUpgrades, ...signatures]
+  );
+
+  const elementUpgrades = {
+    fire: ['fireEmbers', 'fireBlast', 'fireMastery'],
+    electric: ['staticField', 'chainConduit', 'stormEye'],
+    earth: ['stoneskin', 'heavyGrip', 'earthFortress'],
+  };
+  const allElementIds = Object.values(elementUpgrades).flat();
+
+  for (const [element, expected] of Object.entries(elementUpgrades)) {
+    const p = new Player('mage', 500, 600);
+    assert.equal(p.setMageElement(element), true);
+    const pool = createUpgradePool(p);
+    assert.deepEqual(
+      pool.map((u) => u.id),
+      [...common, ...classUpgrades, ...expected, ...signatures],
+      `${element}: состав пула`
+    );
+    assert.equal(pool.length, 18, `${element}: размер пула`);
+    assert.deepEqual(
+      pool.filter((u) => u.requiresSpec).map((u) => u.id),
+      expected,
+      `${element}: стихийные улучшения`
+    );
+    for (const other of allElementIds.filter((id) => !expected.includes(id))) {
+      assert.ok(!pool.some((u) => u.id === other), `${element}: чужое улучшение ${other}`);
+    }
+    assert.deepEqual(
+      pool.filter((u) => u.signature).map((u) => u.id),
+      signatures
+    );
+    for (const u of pool) {
+      assert.ok(u.title.length > 0 && u.desc.length > 0 && u.icon.length > 0);
+      assert.equal(typeof u.apply, 'function');
+    }
+  }
+});
+
+test('маг: классовые улучшения сферы и ограничения стаков', () => {
+  const p = new Player('mage', 500, 600);
+  assert.equal(p.maxMana, 100);
+  assert.equal(p.mana, 100);
+  assert.equal(p.manaRegen, 9);
+  assert.equal(p.manaCostMul, 1);
+  assert.equal(p.sphereRadius, 17);
+  assert.equal(p.sphereAttackRadius, 62);
+  assert.equal(p.sphereTickInterval, 0.42);
+
+  take(p, 'manaWell');
+  assert.equal(p.maxMana, 122);
+  assert.equal(p.mana, 122);
+  close(p.manaRegen, 10.5);
+  take(p, 'manaWell');
+  take(p, 'manaWell');
+  assert.equal(p.maxMana, 166);
+  assert.equal(p.mana, 166);
+  close(p.manaRegen, 13.5);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'manaWell'), 'лимит 3 стака');
+
+  take(p, 'arcaneConduit');
+  close(p.manaCostMul, 0.88);
+  close(p.manaRegen, 14.5);
+  take(p, 'arcaneConduit');
+  close(p.manaCostMul, 0.88 * 0.88);
+  close(p.manaRegen, 15.5);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'arcaneConduit'), 'лимит 2 стака');
+
+  for (let i = 0; i < 3; i++) take(p, 'sphereExpansion');
+  assert.equal(p.sphereAttackRadius, 89);
+  close(p.sphereRadius, 21.5);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'sphereExpansion'));
+
+  for (let i = 0; i < 3; i++) take(p, 'swiftOrbit');
+  close(p.sphereTickInterval, 0.3);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'swiftOrbit'));
+});
+
+test('маг: стихийные улучшения огня, электричества и земли', () => {
+  // Огонь: горение и плоский урон импульса.
+  let p = new Player('mage', 500, 600);
+  p.setMageElement('fire');
+  take(p, 'fireEmbers');
+  take(p, 'fireEmbers');
+  close(p.burnBonus, 2.4);
+  close(p.burnDurationBonus, 1);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'fireEmbers'));
+  for (let i = 0; i < 3; i++) take(p, 'fireBlast');
+  assert.equal(p.sphereBurst, 12);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'fireBlast'));
+  take(p, 'fireMastery');
+  assert.equal(p.burnBonus, 4);
+  assert.equal(p.burnDurationBonus, 2);
+  assert.equal(p.sphereBurst, 17);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'fireMastery'), 'одноразовое');
+
+  // Электричество: оглушение, цели и дальность цепи.
+  p = new Player('mage', 500, 600);
+  p.setMageElement('electric');
+  take(p, 'staticField');
+  take(p, 'staticField');
+  close(p.mageStunBonus, 0.14);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'staticField'));
+  take(p, 'chainConduit');
+  take(p, 'chainConduit');
+  assert.equal(p.chainBonus, 2);
+  assert.equal(p.chainRangeBonus, 50);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'chainConduit'));
+  take(p, 'stormEye');
+  assert.equal(p.chainBonus, 4);
+  assert.equal(p.chainRangeBonus, 90);
+  close(p.mageStunBonus, 0.19);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'stormEye'));
+
+  // Земля: здоровье, защита, щит и замедление.
+  p = new Player('mage', 500, 600);
+  p.setMageElement('earth');
+  const earthBaseHp = 112 * 1.2;
+  close(p.maxHp, earthBaseHp);
+  close(p.damageReduction, 0.1);
+  take(p, 'stoneskin');
+  take(p, 'stoneskin');
+  close(p.maxHp, earthBaseHp + 20);
+  close(p.hp, earthBaseHp + 20);
+  assert.equal(p.earthShieldBonus, 6);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'stoneskin'));
+  take(p, 'heavyGrip');
+  take(p, 'heavyGrip');
+  close(p.maxHp, earthBaseHp + 32);
+  close(p.earthSlowBonus, 0.6);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'heavyGrip'));
+  take(p, 'earthFortress');
+  close(p.maxHp, earthBaseHp + 57);
+  close(p.damageReduction, 0.14);
+  assert.equal(p.earthShieldBonus, 11);
+  assert.ok(!createUpgradePool(p).some((u) => u.id === 'earthFortress'));
+});
+
+test('маг: сигнатурные улучшения сферы и общая дальность', () => {
+  const p = new Player('mage', 500, 600);
+  p.setMageElement('fire');
+  take(p, 'deepReservoir');
+  assert.equal(p.maxMana, 140);
+  assert.equal(p.mana, 140);
+  close(p.manaRegen, 13);
+  close(p.manaCostMul, 0.85);
+  take(p, 'greaterSphere');
+  assert.equal(p.sphereAttackRadius, 78);
+  assert.equal(p.sphereRadius, 21);
+  close(p.sphereAreaMul, 1.15);
+  take(p, 'arcaneResonance');
+  assert.equal(p.sphereBurst, 6);
+  close(p.sphereTickInterval, 0.37);
+  close(p.manaRegen, 15);
+  for (const id of ['deepReservoir', 'greaterSphere', 'arcaneResonance']) {
+    assert.ok(!createUpgradePool(p).some((u) => u.id === id), `${id}: уже взято`);
+  }
+
+  // Общая дальность мага растит радиус управления сферой, а не снаряды.
+  const m = new Player('mage', 500, 600);
+  take(m, 'range');
+  close(m.range, 430 * 1.18);
+  assert.equal(m.projectileSpeed, 0);
+  assert.equal(m.splash, 0);
+  assert.ok(
+    createUpgradePool(m).find((u) => u.id === 'range').desc.includes('сфер'),
+    'описание дальности должно говорить о сфере'
+  );
 });
 
 test('названия и описания общих улучшений различаются по классам', () => {
@@ -211,7 +397,7 @@ test('rollUpgradeChoices: на первом этапе сигнатурные у
   const expected = {
     archer: ['pierce', 'doubleShot', 'stormVolley'],
     swordsman: ['bloodlust', 'crushing', 'titanCleave'],
-    mage: ['twinBolt', 'arcaneOverload', 'novaBurst'],
+    mage: ['deepReservoir', 'greaterSphere', 'arcaneResonance'],
     guardian: ['bulwark', 'shieldBash', 'fortress'],
     assassin: ['deadlyPrecision', 'shadowDance', 'executioner'],
     support: ['radiantAura', 'sanctuary', 'holyNova'],
@@ -371,41 +557,23 @@ test('Player.applyUpgrade: улучшение применяется через 
   assert.deepEqual(game.appliedUpgrades, ['vitality']);
 });
 
-test('маг: сигнатурные улучшения — сгустки, перегрузка взрыва и нова', () => {
-  const p = new Player('mage', 500, 600);
-  assert.equal(p.projectiles, 1);
-  assert.equal(p.splash, 76);
-  assert.equal(p.damage, 34);
-  assert.equal(p.projectileSpeed, 720);
-
-  take(p, 'twinBolt');
-  assert.equal(p.projectiles, 2);
-  assert.equal(p.upgradeStacks.twinBolt, 1);
-
-  take(p, 'arcaneOverload');
-  close(p.splash, 76 * 1.45);
-  close(p.damage, 34 * 1.1);
-
-  take(p, 'novaBurst');
-  assert.equal(p.projectiles, 3);
-  close(p.projectileSpeed, 720 * 1.2);
-  close(p.splash, 76 * 1.45 * 1.25);
-
-  // Взрыв не опускается ниже 40 и не превышает потолок.
-  const up = createUpgradePool(p).find((u) => u.id === 'arcaneOverload');
-  p.splash = 0;
-  up.apply(p);
-  assert.equal(p.splash, 40);
-  p.splash = STAT_CAPS.splash;
-  up.apply(p);
-  assert.equal(p.splash, STAT_CAPS.splash);
-
-  // Дальность мага: +18% дальности, +8% скорости снарядов и +8% взрыва.
-  const m = new Player('mage', 500, 600);
-  take(m, 'range');
-  close(m.range, 560 * 1.18);
-  close(m.projectileSpeed, 720 * 1.08);
-  close(m.splash, 76 * 1.08);
+test('маг: старые улучшения сгустков несовместимы с управляемой сферой', () => {
+  for (const id of ['twinBolt', 'arcaneOverload', 'novaBurst']) {
+    const p = new Player('mage', 500, 600);
+    assert.ok(!createUpgradePool(p).some((u) => u.id === id), `${id} не должен быть в пуле`);
+    assert.throws(
+      () =>
+        applyUpgrade(p, {
+          id,
+          apply() {
+            throw new Error('apply не должен вызываться для несовместимого улучшения');
+          },
+        }),
+      /Invalid upgrade/
+    );
+    assert.equal(p.upgradeStacks[id], undefined);
+    assert.ok(!p.taken.includes(id));
+  }
 });
 
 test('защитник: сигнатурные улучшения — щит, таран и крепость', () => {

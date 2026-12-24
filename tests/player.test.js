@@ -45,10 +45,23 @@ test('характеристики классов соответствуют б�
   assert.equal(CLASSES.swordsman.healPerLevel, 9);
 
   const m = CLASSES.mage.base;
-  assert.equal(m.maxHp, 105);
-  assert.equal(m.damage, 34);
-  assert.equal(m.splash, 76);
-  assert.equal(CLASSES.mage.attackKind, 'bolt');
+  assert.equal(CLASSES.mage.attackKind, 'sphere');
+  assert.equal(CLASSES.mage.hpPerLevel, 8);
+  assert.equal(CLASSES.mage.healPerLevel, 8);
+  assert.equal(m.maxHp, 112);
+  assert.equal(m.speed, 228);
+  assert.equal(m.damage, 12);
+  assert.equal(m.attackSpeed, 2.2);
+  assert.equal(m.range, 430);
+  assert.equal(m.radius, 17);
+  assert.equal(m.maxMana, 100);
+  assert.equal(m.manaRegen, 9);
+  assert.equal(m.empoweredDrain, 24);
+  assert.equal(m.sphereRadius, 17);
+  assert.equal(m.sphereAttackRadius, 62);
+  assert.equal(m.sphereTickInterval, 0.42);
+  assert.equal(m.projectileSpeed, undefined);
+  assert.equal(m.splash, undefined);
 
   const g = CLASSES.guardian.base;
   assert.equal(g.maxHp, 220);
@@ -92,8 +105,14 @@ test('базовое состояние игрока: 6 классов и защ
   // Новые классы создаются со своими базовыми параметрами.
   const mage = createBasePlayerState('mage');
   assert.equal(mage.classId, 'mage');
-  assert.equal(mage.maxHp, 105);
-  assert.equal(mage.splash, 76);
+  assert.equal(mage.maxHp, 112);
+  assert.equal(mage.maxMana, 100);
+  assert.equal(mage.mana, 100);
+  assert.equal(mage.manaRegen, 9);
+  assert.equal(mage.empoweredDrain, 24);
+  assert.equal(mage.sphereAttackRadius, 62);
+  assert.equal(mage.projectileSpeed, 0);
+  assert.equal(mage.splash, 0);
   const guardian = createBasePlayerState('guardian');
   assert.equal(guardian.damageReduction, 0.12);
   assert.equal(guardian.lifesteal, 1);

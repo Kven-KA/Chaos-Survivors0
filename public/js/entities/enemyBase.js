@@ -23,6 +23,8 @@ export class EnemyBase {
     this.flash = 0;
     this.stun = 0;
     this.stunScale = 1;
+    this.slowTimer = 0;
+    this.slowMul = 1;
     this.knockbackResist = 1;
     this.dead = false;
     this.isBoss = false;
@@ -56,6 +58,16 @@ export class EnemyBase {
 
   decayTimers(dt) {
     if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 5);
+    if (this.slowTimer > 0) {
+      this.slowTimer = Math.max(0, this.slowTimer - dt);
+      if (this.slowTimer <= 0) this.slowMul = 1;
+    }
+  }
+
+  // Множитель скорости от эффектов замедления (например, сферы Земли мага).
+  slowFactor() {
+    if (!(this.slowTimer > 0)) return 1;
+    return clamp(Number.isFinite(this.slowMul) ? this.slowMul : 1, 0.1, 1);
   }
 
   takeDamage(amount, game, opts = {}) {

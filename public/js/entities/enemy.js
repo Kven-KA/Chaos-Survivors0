@@ -171,7 +171,7 @@ export class Enemy extends EnemyBase {
   }
 
   effectiveSpeed() {
-    return this.speed * (this.buffTimer > 0 ? this.buffSpeed : 1);
+    return this.speed * (this.buffTimer > 0 ? this.buffSpeed : 1) * this.slowFactor();
   }
 
   effectiveDamage() {

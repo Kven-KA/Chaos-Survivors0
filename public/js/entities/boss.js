@@ -211,7 +211,7 @@ export class Boss extends EnemyBase {
     const dy = p.y - this.y;
     const d = Math.hypot(dx, dy) || 1;
     const toPlayer = Math.atan2(dy, dx);
-    const speed = this.speed * (this.enraged ? 1.26 : 1);
+    const speed = this.speed * (this.enraged ? 1.26 : 1) * this.slowFactor();
 
     switch (this.state) {
       case 'intro': {
@@ -447,7 +447,7 @@ export class Boss extends EnemyBase {
     const d = Math.hypot(dx, dy) || 1;
     const toPlayer = Math.atan2(dy, dx);
     const enr = this.phase === 2;
-    const speed = this.speed * (enr ? 1.22 : 1);
+    const speed = this.speed * (enr ? 1.22 : 1) * this.slowFactor();
     this.clampInside(2);
 
     switch (this.state) {
@@ -807,7 +807,7 @@ export class Boss extends EnemyBase {
     const d = Math.hypot(dx, dy) || 1;
     const toPlayer = Math.atan2(dy, dx);
     const enr = this.phase === 2;
-    const speed = this.speed * (enr ? 1.28 : 1);
+    const speed = this.speed * (enr ? 1.28 : 1) * this.slowFactor();
     this.clampInside(2);
 
     switch (this.state) {

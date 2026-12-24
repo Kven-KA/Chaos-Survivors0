@@ -995,6 +995,7 @@ test('updateAllies: движение по сетевому вводу, стре�
   shooter.ownerId = 'g2';
   shooter.netInput = { x: 0, y: 0, angle: 1, firing: true };
   shooter.attackTimer = 0;
+  shooter.sphere.tickTimer = 0;
   const deadAlly = new Player('guardian', 600, 500);
   deadAlly.isAlly = true;
   deadAlly.ownerId = 'g3';
@@ -1012,8 +1013,15 @@ test('updateAllies: движение по сетевому вводу, стре�
     input: { getMove: () => ({ x: 0, y: 0 }), getAim: () => null },
     combat: {
       boltsFired: 0,
+      sphereTicks: 0,
+      lastSphereEmpowered: false,
       fireBolts() {
         this.boltsFired += 1;
+      },
+      mageSphereTick(player, game, empowered) {
+        this.sphereTicks += 1;
+        this.lastSpherePlayer = player;
+        this.lastSphereEmpowered = !!empowered;
       },
       fireArrows() {},
       playerSlash() {},
@@ -1031,10 +1039,13 @@ test('updateAllies: движение по сетевому вводу, стре�
   assert.equal(mover.moving, true);
   close(mover.y, 500);
   assert.ok(fx.calls.particles.length > 0, 'пыль от движения');
-  // Второй союзник стреляет снарядом мага.
-  assert.equal(stub.combat.boltsFired, 1);
+  // Второй союзник-маг бьёт управляемой сферой, а не старым снарядом.
+  assert.equal(stub.combat.boltsFired, 0, 'старый fireBolts не должен вызываться');
+  assert.equal(stub.combat.sphereTicks, 1);
+  assert.equal(stub.combat.lastSpherePlayer, shooter);
+  assert.equal(stub.combat.lastSphereEmpowered, true);
+  assert.ok(shooter.empowered);
   close(shooter.facing, 1);
-  assert.ok(shooter.attackTimer > 0);
   // Мёртвый союзник возродился рядом с хостом.
   assert.equal(deadAlly.dead, false);
   assert.equal(deadAlly.hp, Math.round(deadAlly.maxHp * 0.5));
