@@ -9,15 +9,18 @@ import { Player } from '../public/js/entities/player.js';
 import { GAME, BOUNDS, WORLD } from '../public/js/game/config.js';
 import { makeGame } from './_helpers.js';
 
-test('классы: ровно два класса — лучник и мечник', () => {
-  assert.deepEqual(CLASS_LIST, ['archer', 'swordsman']);
-  assert.deepEqual(Object.keys(CLASSES).sort(), ['archer', 'swordsman']);
+test('классы: шесть классов — лучник, мечник, маг, защитник, убийца, жрица', () => {
+  assert.deepEqual(CLASS_LIST, ['archer', 'swordsman', 'mage', 'guardian', 'assassin', 'support']);
+  assert.deepEqual(Object.keys(CLASSES).sort(), [...CLASS_LIST].sort());
   for (const id of CLASS_LIST) {
     const c = CLASSES[id];
     assert.equal(c.id, id);
     assert.ok(c.name.length > 0);
     assert.ok(c.description.length > 0);
+    assert.ok(c.role.length > 0 && c.attackText.length > 0);
     assert.ok(c.hpPerLevel > 0 && c.healPerLevel > 0);
+    assert.ok(/^#[0-9a-f]{6}$/i.test(c.color));
+    assert.ok(c.icon.length > 0);
   }
 });
 
@@ -40,9 +43,29 @@ test('характеристики классов соответствуют б�
   assert.equal(s.range, 124);
   assert.equal(CLASSES.swordsman.hpPerLevel, 9);
   assert.equal(CLASSES.swordsman.healPerLevel, 9);
+
+  const m = CLASSES.mage.base;
+  assert.equal(m.maxHp, 105);
+  assert.equal(m.damage, 34);
+  assert.equal(m.splash, 76);
+  assert.equal(CLASSES.mage.attackKind, 'bolt');
+
+  const g = CLASSES.guardian.base;
+  assert.equal(g.maxHp, 220);
+  assert.ok(g.damageReduction > 0);
+  assert.equal(CLASSES.guardian.attackKind, 'slash');
+
+  const as = CLASSES.assassin.base;
+  assert.equal(as.speed, 292);
+  assert.ok(as.critChance > 0);
+
+  const su = CLASSES.support.base;
+  assert.equal(su.pulse, 190);
+  assert.ok(su.regen > 0);
+  assert.equal(CLASSES.support.attackKind, 'pulse');
 });
 
-test('базовое состояние игрока: лучник и мечник', () => {
+test('базовое состояние игрока: 6 классов и защита от неизвестного класса', () => {
   const archer = createBasePlayerState('archer');
   assert.equal(archer.classId, 'archer');
   assert.equal(archer.hp, 120);
@@ -66,7 +89,23 @@ test('базовое состояние игрока: лучник и мечни
   assert.equal(swordsman.stunOnHit, 0);
   assert.equal(swordsman.hasShockwave, false);
 
-  assert.throws(() => createBasePlayerState('mage'), /Unknown class/);
+  // Новые классы создаются со своими базовыми параметрами.
+  const mage = createBasePlayerState('mage');
+  assert.equal(mage.classId, 'mage');
+  assert.equal(mage.maxHp, 105);
+  assert.equal(mage.splash, 76);
+  const guardian = createBasePlayerState('guardian');
+  assert.equal(guardian.damageReduction, 0.12);
+  assert.equal(guardian.lifesteal, 1);
+  const assassin = createBasePlayerState('assassin');
+  assert.equal(assassin.critChance, 0.22);
+  assert.equal(assassin.critMul, 2);
+  const support = createBasePlayerState('support');
+  assert.equal(support.pulse, 190);
+  assert.equal(support.healingPower, 1.2);
+  assert.ok(support.regen > 0);
+
+  assert.throws(() => createBasePlayerState('necromancer'), /Unknown class/);
 });
 
 test('Player: конструктор и кулдаун атаки', () => {

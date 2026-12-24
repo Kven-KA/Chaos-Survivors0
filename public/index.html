@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#0b0914" />
   <meta
     name="description"
-    content="Chaos Survivors — атмосферная 2D top-down survival игра: 10 волн, два класса, мини-босс и Владыка Хаоса."
+    content="Chaos Survivors — атмосферная 2D top-down survival игра: 15 волн, 6 классов, боссы, Chaos Mode, Endless и кооператив до 4 игроков."
   />
   <title>Chaos Survivors</title>
   <link rel="stylesheet" href="/css/style.css" />
@@ -32,17 +32,30 @@
             <div class="bar-fill" id="xp-fill"></div>
             <span class="bar-label xp-label"><span id="xp-level">Ур. 1</span><span id="xp-text">0 / 55</span></span>
           </div>
+          <div class="bar mana-bar hidden" id="mana-bar">
+            <div class="bar-fill" id="mana-fill"></div>
+            <div class="bar-gloss"></div>
+            <span class="bar-label mana-label" id="mana-text">100 / 100</span>
+          </div>
         </div>
       </div>
 
       <div class="hud-center">
-        <div class="hud-wave" id="hud-wave">Волна 1 / 10</div>
+        <div class="hud-wave" id="hud-wave">Волна 1 / 15</div>
         <div class="hud-sub">
           <span id="hud-objective">Врагов: 0</span>
           <span class="hud-dot">•</span>
           <span id="hud-time">0:00</span>
+          <span class="hud-dot hud-net-dot hidden" id="hud-net-dot">•</span>
+          <span class="hud-net-label hidden" id="hud-net-label">Кооп</span>
         </div>
         <div class="hud-boss-preview" id="hud-boss-preview">Следующий босс: Мясник Бездны · волна 5</div>
+        <div class="hud-chaos hidden" id="hud-chaos" data-phase="warning">
+          <span class="hud-chaos-icon" id="hud-chaos-icon">✦</span>
+          <span class="hud-chaos-name" id="hud-chaos-name">Событие Хаоса</span>
+          <span class="hud-chaos-timer" id="hud-chaos-timer">0.0 с</span>
+          <div class="hud-chaos-progress"><div class="hud-chaos-fill" id="hud-chaos-fill"></div></div>
+        </div>
         <div class="boss-bar hidden" id="boss-bar">
           <div class="boss-name">
             <span class="boss-tag" id="boss-title">Босс</span>
@@ -88,7 +101,7 @@
         <div class="stick-base aim" id="stick-aim">
           <div class="stick-ring"></div>
           <div class="stick-knob" id="stick-aim-knob"></div>
-          <span class="stick-label">Прицел · Атака</span>
+          <span class="stick-label">Прицел · Атака / Сфера</span>
         </div>
       </div>
     </div>
@@ -97,21 +110,25 @@
     <section id="screen-menu" class="screen menu-screen active">
       <div class="menu-glow"></div>
       <div class="menu-content">
-        <div class="menu-eyebrow"><span class="rune">✦</span> 2D TOP-DOWN SURVIVAL <span class="rune">✦</span></div>
+        <div class="menu-eyebrow"><span class="rune">✦</span> 2D TOP-DOWN SURVIVAL · 2.1 <span class="rune">✦</span></div>
         <h1 class="game-title">
           <span class="title-chaos">CHAOS</span>
           <span class="title-survivors">SURVIVORS</span>
         </h1>
-        <p class="menu-tagline">Десять волн. Два героя. Одна арена, пожираемая Хаосом.</p>
+        <p class="menu-tagline">Пятнадцать волн. Шесть героев. Одна арена, пожираемая Хаосом.</p>
 
         <div class="mode-select" id="mode-select" role="group" aria-label="Выбор режима">
           <button class="mode-btn active" type="button" data-select-mode="classic" aria-pressed="true">
             <span class="mode-name">Classic Mode</span>
-            <span class="mode-desc">10 волн · финальный босс</span>
+            <span class="mode-desc">15 волн · 3 босса · финал</span>
           </button>
           <button class="mode-btn" type="button" data-select-mode="endless" aria-pressed="false">
             <span class="mode-name">Endless Mode</span>
             <span class="mode-desc">Бесконечные волны · рекорды</span>
+          </button>
+          <button class="mode-btn" type="button" data-select-mode="chaos" aria-pressed="false">
+            <span class="mode-name">Chaos Mode</span>
+            <span class="mode-desc">Случайные события и хаос</span>
           </button>
         </div>
 
@@ -120,12 +137,19 @@
             <span class="btn-glow"></span>
             <span class="btn-text">Начать игру</span>
           </button>
+          <button class="btn btn-ghost" id="btn-multiplayer" type="button">Сетевая игра · 1–4 игрока</button>
           <button class="btn btn-ghost" id="btn-howto" type="button">Как играть</button>
           <button class="btn btn-ghost sound-btn" id="btn-sound-menu" type="button">Звук: вкл</button>
+          <label class="volume-control" for="volume-menu">
+            <span>Громкость</span>
+            <input type="range" id="volume-menu" class="volume-range" min="0" max="100" step="1" value="70" aria-label="Громкость звука" />
+            <span class="volume-value" id="volume-menu-value">70%</span>
+          </label>
         </div>
 
         <div class="menu-records" id="menu-records">Classic — побед пока нет: одолейте Владыку Хаоса</div>
         <div class="menu-records menu-records-endless" id="menu-endless-records">Endless — рекордов пока нет: проверьте, сколько волн вы переживёте</div>
+        <div class="menu-records menu-records-chaos" id="menu-chaos-records">Chaos Mode — событий пережито: 0</div>
       </div>
       <div class="menu-footer">
         <span><b>WASD</b> — движение</span>
@@ -138,7 +162,7 @@
     <!-- ============================================================ ВЫБОР КЛАССА -->
     <section id="screen-class-select" class="screen class-screen hidden">
       <div class="class-header">
-        <div class="eyebrow" id="class-mode-label">Classic Mode · 10 волн и финальный босс</div>
+        <div class="eyebrow" id="class-mode-label">Classic Mode · 15 волн и финальный босс</div>
         <h2 class="screen-title">Выбери героя</h2>
         <p class="screen-sub">У каждого класса свои характеристики, механика атаки и уникальные улучшения.</p>
       </div>
@@ -154,18 +178,18 @@
             <h3 class="class-name">Лучник</h3>
             <div class="class-epithet">Страж Сумеречного Леса</div>
             <p class="class-desc">
-              Охотится на врагов с безопасной дистанции. Стреляет стрелами в сторону прицела — держи врагов на расстоянии и не подпускай к себе.
+              Охотится на врагов с безопасной дистанции. Стреляет точными, но не слишком частыми стрелами — держи врагов на расстоянии и не подпускай к себе.
             </p>
             <div class="class-attack"><span class="class-attack-icon">➶</span> Выстрел стрелой · 1 цель · дальний бой</div>
             <div class="class-stats">
               <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
               <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
               <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
-              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
               <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
             </div>
             <div class="class-unique">
-              <span class="unique-label">Уникальные улучшения:</span> Пробивная стрела · Двойной залп
+              <span class="unique-label">Уникальные улучшения:</span> Пробивная стрела · Двойной залп · Шквал стрел
             </div>
             <button class="btn btn-class" type="button" data-select-class="archer">
               <span class="btn-text">Выбрать лучника</span>
@@ -183,21 +207,137 @@
             <h3 class="class-name">Мечник</h3>
             <div class="class-epithet">Павший стражник Цитадели</div>
             <p class="class-desc">
-              Сокрушает врагов широким взмахом клинка. Удар задевает всех противников в секторе перед собой, отбрасывает их и позволяет пробиваться сквозь толпу. Каждое убийство возвращает 2 здоровья.
+              Сокрушает врагов широким взмахом клинка. Удар задевает всех противников в секторе перед собой, отбрасывает их, лечит за убийства и позволяет уверенно пробиваться сквозь толпу.
             </p>
-            <div class="class-attack"><span class="class-attack-icon">⚔</span> Взмах клинка · сектор 130° · все цели в зоне</div>
+            <div class="class-attack"><span class="class-attack-icon">⚔</span> Взмах клинка · сектор 145° · отбрасывание и лечение за убийства</div>
             <div class="class-stats">
               <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
               <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
-              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
               <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
               <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
             </div>
             <div class="class-unique">
-              <span class="unique-label">Уникальные улучшения:</span> Жажда крови · Сокрушающий удар
+              <span class="unique-label">Уникальные улучшения:</span> Жажда крови · Сокрушающий удар · Разрубающий титан
             </div>
             <button class="btn btn-class" type="button" data-select-class="swordsman">
               <span class="btn-text">Выбрать мечника</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Маг -->
+        <article class="class-card mage" data-class="mage">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-mage" width="260" height="220" aria-label="Маг"></canvas>
+            <span class="class-role">Сфера и стихии</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Маг</h3>
+            <div class="class-epithet">Изгнанный Пиромант</div>
+            <p class="class-desc">
+              Управляет парящей магической сферой: она следует за прицелом в пределах дистанции и периодически обжигает врагов рядом. Удерживайте способность, чтобы усилить сферу за ману. В начале боя выбирает стихию: Огонь, Электричество или Землю.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">✦</span> Управляемая сфера · периодический урон по области · усиление за ману</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Глубокий резервуар · Великая сфера · Чародейский резонанс
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="mage">
+              <span class="btn-text">Выбрать мага</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Защитник -->
+        <article class="class-card guardian" data-class="guardian">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-guardian" width="260" height="220" aria-label="Защитник"></canvas>
+            <span class="class-role">Танк и давление на толпу</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Защитник</h3>
+            <div class="class-epithet">Последний Бастион</div>
+            <p class="class-desc">
+              Непробиваемая стена с тяжёлым щитом. Широкий удар, врождённая броня и восстановление здоровья за убийства позволяют выживать там, где другие падают.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">⛨</span> Удар щитом · широкий сектор 165° · снижение урона</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Несокрушимый щит · Таранный удар · Живая крепость
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="guardian">
+              <span class="btn-text">Выбрать защитника</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Убийца -->
+        <article class="class-card assassin" data-class="assassin">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-assassin" width="260" height="220" aria-label="Убийца"></canvas>
+            <span class="class-role">Мобильность и одиночные цели</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Убийца</h3>
+            <div class="class-epithet">Тень Забытого Клинка</div>
+            <p class="class-desc">
+              Молниеносные удары двумя клинками. Очень быстрый, уклоняется от части атак и добивает раненых врагов: критический удар способен мгновенно разрезать цель.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">✧</span> Двойной росчерк · быстрый сектор · криты, уклонение и добивание</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Смертоносная точность · Танец теней · Палач
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="assassin">
+              <span class="btn-text">Выбрать убийцу</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Жрица -->
+        <article class="class-card support" data-class="support">
+          <div class="class-card-head">
+            <canvas class="class-preview" id="preview-support" width="260" height="220" aria-label="Жрица"></canvas>
+            <span class="class-role">Аура и лечение</span>
+          </div>
+          <div class="class-card-body">
+            <h3 class="class-name">Жрица</h3>
+            <div class="class-epithet">Голос Угасшего Света</div>
+            <p class="class-desc">
+              Испускает круговую волну света. Задевает всех врагов вокруг, лечит союзников за попадания и восстанавливает себе 10% от обычного объёма лечения. Пассивная регенерация держит её в бою.
+            </p>
+            <div class="class-attack"><span class="class-attack-icon">✺</span> Волна света · 360° вокруг · лечение союзников и 10% себе</div>
+            <div class="class-stats">
+              <div class="stat-row"><span>Живучесть</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скорость</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Урон</span><div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Скор. атаки</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+              <div class="stat-row"><span>Дальность</span><div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+            </div>
+            <div class="class-unique">
+              <span class="unique-label">Уникальные улучшения:</span> Сияющая аура · Святилище · Святая нова
+            </div>
+            <button class="btn btn-class" type="button" data-select-class="support">
+              <span class="btn-text">Выбрать жрицу</span>
             </button>
           </div>
         </article>
@@ -206,6 +346,115 @@
       <div class="class-footer">
         <button class="btn btn-ghost" id="btn-class-back" type="button">← Назад в меню</button>
         <span class="class-hint">Управление: <b>WASD</b> + мышь + <b>ЛКМ</b> · на смартфоне — два джойстика</span>
+      </div>
+    </section>
+
+    <!-- ============================================================ ВЫБОР СТИХИИ МАГА -->
+    <section id="screen-mage-spec" class="screen spec-screen hidden">
+      <div class="class-header">
+        <div class="eyebrow" id="mage-spec-mode-label">Маг · выбор специализации</div>
+        <h2 class="screen-title">Выбери стихию</h2>
+        <p class="screen-sub">Стихия определяет цвет, эффекты сферы, усиленную атаку и доступные стихийные улучшения. Выбор можно изменить только в новом забеге.</p>
+      </div>
+
+      <div class="spec-grid">
+        <button class="spec-card fire" type="button" data-select-element="fire">
+          <span class="spec-icon">🔥</span>
+          <span class="spec-name">Огонь</span>
+          <span class="spec-role">Максимальный урон</span>
+          <span class="spec-desc">
+            Сильнее всего обжигает врагов и боссов, накладывает горение. Лучший выбор для чистого урона по площади, но почти без контроля.
+          </span>
+          <span class="spec-traits">
+            <b>Сфера:</b> поджигает цели. <b>Усиление:</b> больше радиус урона и сильное горение.
+          </span>
+          <span class="spec-pick">Выбрать огонь</span>
+        </button>
+
+        <button class="spec-card electric" type="button" data-select-element="electric">
+          <span class="spec-icon">⚡</span>
+          <span class="spec-name">Электричество</span>
+          <span class="spec-role">Контроль и цепь</span>
+          <span class="spec-desc">
+            Оглушает врагов и пускает молнии по соседним целям. Усиленная сфера цепляет больше врагов — отлично против толп, но слабее по одиночной цели.
+          </span>
+          <span class="spec-traits">
+            <b>Сфера:</b> стан и цепная молния. <b>Усиление:</b> +2 цели цепи и длительный стан.
+          </span>
+          <span class="spec-pick">Выбрать электричество</span>
+        </button>
+
+        <button class="spec-card earth" type="button" data-select-element="earth">
+          <span class="spec-icon">🪨</span>
+          <span class="spec-name">Земля</span>
+          <span class="spec-role">Защита и контроль</span>
+          <span class="spec-desc">
+            Даёт больше здоровья и снижения урона, замедляет врагов и даёт щит за импульсы. Урон ниже, чем у огня, зато маг гораздо живучее.
+          </span>
+          <span class="spec-traits">
+            <b>Сфера:</b> замедление и щит. <b>Усиление:</b> оглушение и защитный импульс.
+          </span>
+          <span class="spec-pick">Выбрать землю</span>
+        </button>
+      </div>
+
+      <div class="class-footer">
+        <button class="btn btn-ghost" id="btn-mage-spec-back" type="button">← Назад к выбору героя</button>
+        <span class="class-hint">Клавиши <b>1</b> · <b>2</b> · <b>3</b> тоже выбирают стихию</span>
+      </div>
+    </section>
+
+    <!-- ============================================================ СЕТЕВОЕ ЛОББИ -->
+    <section id="screen-lobby" class="screen lobby-screen hidden">
+      <div class="class-header">
+        <div class="eyebrow">Сетевая игра · до 4 игроков</div>
+        <h2 class="screen-title">Лобби</h2>
+        <p class="screen-sub">Создайте комнату или войдите по коду. Хост запускает бой, когда все готовы.</p>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="panel lobby-panel">
+          <h3 class="lobby-heading">Комната</h3>
+          <div class="lobby-row">
+            <button class="btn btn-primary" id="btn-lobby-create" type="button"><span class="btn-text">Создать комнату</span></button>
+          </div>
+          <div class="lobby-row lobby-join-row">
+            <input id="lobby-code-input" class="field" type="text" maxlength="6" inputmode="text" autocomplete="off" placeholder="Код комнаты" aria-label="Код комнаты" />
+            <button class="btn btn-ghost" id="btn-lobby-join" type="button">Войти</button>
+          </div>
+          <div class="lobby-code-box hidden" id="lobby-code-box">
+            <span class="lobby-code-label">Код вашей комнаты</span>
+            <strong class="lobby-code" id="lobby-code">------</strong>
+            <span class="lobby-code-hint">Передайте код друзьям</span>
+          </div>
+          <div class="lobby-status" id="lobby-status">Не подключено</div>
+          <label class="lobby-field-label" for="lobby-class">Ваш класс</label>
+          <select id="lobby-class" class="field lobby-class-select" disabled>
+            <option value="archer">Лучник</option>
+            <option value="swordsman">Мечник</option>
+            <option value="mage">Маг</option>
+            <option value="guardian">Защитник</option>
+            <option value="assassin">Убийца</option>
+            <option value="support">Жрица</option>
+          </select>
+          <div class="lobby-actions">
+            <button class="btn btn-ghost" id="btn-lobby-ready" type="button" disabled>Готов</button>
+            <button class="btn btn-primary" id="btn-lobby-start" type="button" disabled><span class="btn-text">Начать бой</span></button>
+          </div>
+        </div>
+
+        <div class="panel lobby-panel">
+          <h3 class="lobby-heading">Игроки <span class="lobby-count" id="lobby-player-count">0 / 4</span></h3>
+          <div class="lobby-players" id="lobby-players">
+            <div class="lobby-empty">Пока никого. Создайте комнату или введите код.</div>
+          </div>
+          <div class="lobby-mode-note" id="lobby-mode-note">Режим: Classic Mode</div>
+        </div>
+      </div>
+
+      <div class="class-footer">
+        <button class="btn btn-ghost" id="btn-lobby-back" type="button">← Назад в меню</button>
+        <span class="class-hint">Хост авторитетно ведёт бой · гости отправляют управление</span>
       </div>
     </section>
 
@@ -220,8 +469,8 @@
             <h4>Компьютер</h4>
             <ul>
               <li><b>WASD</b> (или стрелки) — движение.</li>
-              <li><b>Мышь</b> — направление прицела и атаки.</li>
-              <li><b>ЛКМ</b> (удерживайте) — атака.</li>
+              <li><b>Мышь</b> — направление прицела и атаки; у мага — точка, к которой летит сфера.</li>
+              <li><b>ЛКМ</b> (удерживайте) — атака. У мага удержание ЛКМ усиливает сферу за ману.</li>
               <li><b>Esc / P</b> — пауза, <b>M</b> — звук.</li>
             </ul>
           </div>
@@ -229,26 +478,36 @@
             <h4>Смартфон и планшет</h4>
             <ul>
               <li><b>Левый джойстик</b> — движение.</li>
-              <li><b>Правый джойстик</b> — прицел; удерживайте, чтобы атаковать.</li>
-              <li>Джойстики работают одновременно (мультитач).</li>
+              <li><b>Правый джойстик</b> — прицел и атака; у мага он управляет сферой, а удержание усиливает её за ману.</li>
+              <li>Джойстики работают одновременно и независимо (мультитач).</li>
             </ul>
           </div>
           <div class="help-block">
             <h4>Путь к победе</h4>
             <ul>
-              <li>Переживите <b>10 волн</b>: на 5-й — мини-босс, на 10-й — Владыка Хаоса.</li>
+              <li><b>Classic Mode</b>: 15 волн. На 5-й — Мясник Бездны, на 10-й — Ткач Бездны, на 15-й — Владыка Хаоса.</li>
               <li>Красные и фиолетовые зоны и полосы — <b>телеграфы атак</b>. Успейте выйти из них!</li>
-              <li>После волн <b>2, 4, 6 и 8</b> выбирайте одно из трёх улучшений.</li>
+              <li>После волн <b>2, 4, 6, 8, 10, 12 и 14</b> выбирайте одно из трёх улучшений.</li>
               <li>Опыт с врагов повышает уровень и немного укрепляет здоровье.</li>
-              <li><b>Endless Mode</b>: волны не заканчиваются после 10-й, каждые 2 уровня — выбор улучшения, боссы каждые 5 волн.</li>
+              <li><b>Endless Mode</b>: волны не заканчиваются после 15-й, боссы каждые 5 волн, улучшения за уровни.</li>
+              <li><b>Chaos Mode</b>: случайные события-модификаторы с предвестником. Следите за телеграфами и используйте эффекты себе на пользу.</li>
             </ul>
           </div>
           <div class="help-block">
-            <h4>Классы</h4>
+            <h4>Классы и враги</h4>
             <ul>
-              <li><b>Лучник</b> — стрелы на расстоянии, выше скорость, меньше здоровья.</li>
-              <li><b>Мечник</b> — широкий взмах по сектору, больше здоровья и урона; каждое убийство возвращает 2 HP.</li>
-              <li>Собирайте <b>изумрудные кристаллы опыта</b> — они сами летят к герою рядом.</li>
+              <li><b>Лучник</b> — стрелы на расстоянии. <b>Мечник</b> — широкий взмах, отбрасывание и лечение за убийства.</li>
+              <li><b>Маг</b> — управляемая сфера, мана и усиление; стихия (Огонь, Электричество, Земля) выбирается перед боем. <b>Защитник</b> — броня, щит и давление на толпу.</li>
+              <li><b>Убийца</b> — скорость, криты, уклонение и добивание. <b>Жрица</b> — круговая волна, лечение союзников и 10% себе.</li>
+              <li>Враги: гули, плакальщики, гончие, громилы, культисты, глашатаи и элиты. Глашатаи лечат и усиливают орду — убивайте их первыми!</li>
+            </ul>
+          </div>
+          <div class="help-block">
+            <h4>Кооператив</h4>
+            <ul>
+              <li>До <b>4 игроков</b> в комнате: создайте комнату или войдите по коду.</li>
+              <li>Выберите класс, нажмите «Готов». Хост запускает бой.</li>
+              <li>Здоровье и опыт синхронизируются; враги и боссы становятся крепче.</li>
             </ul>
           </div>
         </div>
@@ -267,6 +526,11 @@
           <button class="btn btn-ghost" id="btn-restart-pause" type="button">Начать заново</button>
           <button class="btn btn-ghost" id="btn-menu-pause" type="button">В главное меню</button>
           <button class="btn btn-ghost sound-btn" id="btn-sound-pause" type="button">Звук: вкл</button>
+          <label class="volume-control" for="volume-pause">
+            <span>Громкость</span>
+            <input type="range" id="volume-pause" class="volume-range" min="0" max="100" step="1" value="70" aria-label="Громкость звука" />
+            <span class="volume-value" id="volume-pause-value">70%</span>
+          </label>
         </div>
         <div class="pause-hint"><b>WASD</b> — движение · <b>Мышь</b> — прицел · <b>ЛКМ</b> — атака</div>
       </div>
@@ -288,7 +552,7 @@
       <div class="panel result-panel victory">
         <div class="result-rays"></div>
         <div class="result-emblem victory-emblem">✦</div>
-        <div class="eyebrow">Владыка Хаоса повержен</div>
+        <div class="eyebrow" id="victory-eyebrow">Владыка Хаоса повержен</div>
         <h2 class="screen-title result-title" id="victory-title">Победа!</h2>
         <p class="screen-sub" id="victory-sub">Арена снова дышит. Хаос отступил — но лишь на время.</p>
         <div class="stats-grid" id="victory-stats"></div>
@@ -305,7 +569,7 @@
     <div id="ov-defeat" class="overlay overlay-result hidden" role="dialog" aria-modal="true" aria-labelledby="defeat-title">
       <div class="panel result-panel defeat">
         <div class="result-emblem defeat-emblem">☠</div>
-        <div class="eyebrow">Хаос поглотил героя</div>
+        <div class="eyebrow" id="defeat-eyebrow">Хаос поглотил героя</div>
         <h2 class="screen-title result-title" id="defeat-title">Вы пали</h2>
         <p class="screen-sub" id="defeat-sub">Волна оказалась сильнее.</p>
         <div class="stats-grid" id="defeat-stats"></div>
@@ -318,11 +582,28 @@
       </div>
     </div>
 
+    <!-- ============================================================ СЕТЕВОЙ РЕЗУЛЬТАТ -->
+    <div id="ov-net-result" class="overlay overlay-result hidden" role="dialog" aria-modal="true" aria-labelledby="net-result-title">
+      <div class="panel result-panel" id="net-result-panel">
+        <div class="result-emblem victory-emblem" id="net-result-emblem">✦</div>
+        <div class="eyebrow" id="net-result-eyebrow">Сетевая игра</div>
+        <h2 class="screen-title result-title" id="net-result-title">Бой завершён</h2>
+        <p class="screen-sub" id="net-result-sub">Команда завершила забег.</p>
+        <div class="stats-grid" id="net-result-stats"></div>
+        <div class="upgrade-summary" id="net-result-upgrades"></div>
+        <div class="panel-actions row">
+          <button class="btn btn-primary" id="btn-net-result-lobby" type="button"><span class="btn-text">Вернуться в лобби</span></button>
+          <button class="btn btn-ghost" id="btn-net-result-menu" type="button">В главное меню</button>
+        </div>
+      </div>
+    </div>
+
     <noscript>
       <div class="noscript">Для запуска Chaos Survivors включите JavaScript в браузере.</div>
     </noscript>
   </div>
 
+  <script src="/socket.io/socket.io.js"></script>
   <script type="module" src="/js/main.js"></script>
 </body>
 </html>

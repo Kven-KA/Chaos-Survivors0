@@ -1,7 +1,7 @@
 // Описание игровых классов. Каждый класс имеет собственные характеристики,
 // механику атаки и пул улучшений (см. upgrades.js).
 
-export const CLASS_LIST = ['archer', 'swordsman'];
+export const CLASS_LIST = ['archer', 'swordsman', 'mage', 'guardian', 'assassin', 'support'];
 
 export const CLASSES = {
   archer: {
@@ -12,9 +12,10 @@ export const CLASSES = {
     color: '#5eead4',
     colorDark: '#115e59',
     glow: 'rgba(94, 234, 212, 0.55)',
-    // Лучник хрупкий, но быстро набирает здоровье с уровнями.
+    icon: '➶',
     hpPerLevel: 11,
     healPerLevel: 11,
+    attackKind: 'arrow',
     description:
       'Охотится на врагов с безопасной дистанции. Стреляет стрелами в сторону прицела — держи врагов на расстоянии и не подпускай к себе.',
     attackText: 'Выстрел стрелой · 1 цель · дальний бой',
@@ -38,8 +39,10 @@ export const CLASSES = {
     color: '#fbbf24',
     colorDark: '#92400e',
     glow: 'rgba(251, 191, 36, 0.55)',
+    icon: '⚔',
     hpPerLevel: 9,
     healPerLevel: 9,
+    attackKind: 'slash',
     description:
       'Сокрушает врагов широким взмахом клинка. Удар задевает всех противников в секторе перед собой, отбрасывает их и позволяет пробиваться сквозь толпу.',
     attackText: 'Взмах клинка · сектор 130° · все цели в зоне',
@@ -50,10 +53,133 @@ export const CLASSES = {
       attackSpeed: 1.65,
       range: 124,
       radius: 20,
+      lifesteal: 2,
     },
     rating: { hp: 5, speed: 2, damage: 4, attackSpeed: 2, range: 3 },
   },
+
+  mage: {
+    id: 'mage',
+    name: 'Маг',
+    epithet: 'Изгнанный Пиромант',
+    role: 'Дальний бой и урон по области',
+    color: '#c084fc',
+    colorDark: '#6b21a8',
+    glow: 'rgba(192, 132, 252, 0.55)',
+    icon: '✦',
+    hpPerLevel: 8,
+    healPerLevel: 9,
+    attackKind: 'bolt',
+    description:
+      'Метает огненные сгустки, которые взрываются при попадании и задевают врагов рядом. Хрупок, но наносит большой урон по толпе.',
+    attackText: 'Сгусток огня · взрыв по области · дальний бой',
+    base: {
+      maxHp: 105,
+      speed: 230,
+      damage: 34,
+      attackSpeed: 1.8,
+      range: 560,
+      radius: 17,
+      projectileSpeed: 720,
+      splash: 76,
+    },
+    rating: { hp: 1, speed: 2, damage: 5, attackSpeed: 2, range: 4 },
+  },
+
+  guardian: {
+    id: 'guardian',
+    name: 'Защитник',
+    epithet: 'Последний Бастион',
+    role: 'Танк и давление на толпу',
+    color: '#60a5fa',
+    colorDark: '#1e3a8a',
+    glow: 'rgba(96, 165, 250, 0.55)',
+    icon: '⛨',
+    hpPerLevel: 15,
+    healPerLevel: 13,
+    attackKind: 'slash',
+    description:
+      'Непробиваемая стена с тяжёлым щитом. Широкий удар, врождённая броня и восстановление здоровья за убийства позволяют выживать там, где другие падают.',
+    attackText: 'Удар щитом · широкий сектор 150° · снижение урона',
+    base: {
+      maxHp: 220,
+      speed: 205,
+      damage: 36,
+      attackSpeed: 1.5,
+      range: 140,
+      radius: 23,
+      damageReduction: 0.12,
+      lifesteal: 1,
+      arc: (150 * Math.PI) / 180,
+    },
+    rating: { hp: 5, speed: 1, damage: 3, attackSpeed: 1, range: 3 },
+  },
+
+  assassin: {
+    id: 'assassin',
+    name: 'Убийца',
+    epithet: 'Тень Забытого Клинка',
+    role: 'Мобильность и одиночные цели',
+    color: '#f472b6',
+    colorDark: '#831843',
+    glow: 'rgba(244, 114, 182, 0.55)',
+    icon: '✧',
+    hpPerLevel: 8,
+    healPerLevel: 9,
+    attackKind: 'slash',
+    description:
+      'Молниеносные удары двумя клинками. Очень быстрый, уклоняется от части атак и добивает раненых врагов: критический удар способен мгновенно разрезать цель.',
+    attackText: 'Двойной росчерк · быстрый сектор · криты, уклонение и добивание',
+    base: {
+      maxHp: 112,
+      speed: 292,
+      damage: 30,
+      attackSpeed: 2.5,
+      range: 108,
+      radius: 15,
+      arc: (92 * Math.PI) / 180,
+      critChance: 0.22,
+      critMul: 2,
+      lifesteal: 1,
+      dodgeChance: 0.12,
+      executeBonus: 0.25,
+    },
+    rating: { hp: 1, speed: 5, damage: 4, attackSpeed: 5, range: 2 },
+  },
+
+  support: {
+    id: 'support',
+    name: 'Жрица',
+    epithet: 'Голос Угасшего Света',
+    role: 'Аура, лечение союзников и живучесть',
+    color: '#fde68a',
+    colorDark: '#92400e',
+    glow: 'rgba(253, 230, 138, 0.55)',
+    icon: '✺',
+    hpPerLevel: 10,
+    healPerLevel: 12,
+    attackKind: 'pulse',
+    description:
+      'Испускает круговую волну света. Задевает всех врагов вокруг, лечит союзников за попадания и восстанавливает себе 10% от обычного объёма лечения. Пассивная регенерация держит её в бою.',
+    attackText: 'Волна света · 360° вокруг · лечение союзников и 10% себе',
+    base: {
+      maxHp: 135,
+      speed: 240,
+      damage: 15,
+      attackSpeed: 2.2,
+      range: 190,
+      radius: 18,
+      pulse: 190,
+      regen: 0.4,
+      healingPower: 1.2,
+    },
+    rating: { hp: 3, speed: 3, damage: 1, attackSpeed: 3, range: 3 },
+  },
 };
+
+export function normalizeMode(mode) {
+  return mode === 'endless' || mode === 'chaos' ? mode : 'classic';
+}
 
 export function createBasePlayerState(classId) {
   const def = CLASSES[classId];
@@ -69,26 +195,59 @@ export function createBasePlayerState(classId) {
     range: b.range,
     radius: b.radius,
 
-    // Лучник
+    // Дальний бой
     projectileSpeed: b.projectileSpeed || 0,
     projectiles: 1,
     pierce: 0,
     spread: 0.085,
+    splash: b.splash || 0,
 
-    // Мечник
-    arc: (130 * Math.PI) / 180,
-    // Базовая «жажда боя»: 2 HP за убийство; «Жажда крови» усиливает её до 6.
-    lifesteal: classId === 'swordsman' ? 2 : 0,
+    // Ближний бой / аура
+    arc: b.arc || (130 * Math.PI) / 180,
+    pulse: b.pulse || 0,
+    // Базовая «жажда боя»: мечник лечится за убийства; «Жажда крови» усиливает её.
+    lifesteal: b.lifesteal || 0,
     stunOnHit: 0,
-    knockbackMul: 1,
+    knockbackMul: b.knockbackMul || 1,
     hasShockwave: false,
+    critChance: b.critChance || 0,
+    critMul: b.critMul || 2,
+    dodgeChance: b.dodgeChance || 0,
+    executeBonus: b.executeBonus || 0,
+    executeFlat: 0,
+    slowResist: 0,
+
+    // Маг 2.1: совместимые поля ресурсов (для классов без маны остаются нулями).
+    maxMana: b.maxMana || 0,
+    mana: b.maxMana || 0,
+    manaRegen: b.manaRegen || 0,
+    manaCostMul: 1,
+    empoweredDrain: b.empoweredDrain || 24,
+    sphereRadius: b.sphereRadius || 17,
+    sphereAttackRadius: b.sphereAttackRadius || 62,
+    sphereTickInterval: b.sphereTickInterval || 0.42,
+    sphereDamage: 0,
+    sphereAreaMul: 1,
+    sphereBurst: 0,
+    chainBonus: 0,
+    burnBonus: 0,
+    burnDurationBonus: 0,
+    chainRangeBonus: 0,
+    mageStunBonus: 0,
+    earthShieldBonus: 0,
+    earthSlowBonus: 0,
+    mageElement: null,
 
     // Общее
     level: 1,
     xp: 0,
     xpToNext: 55,
-    healingPower: 1,
-    damageReduction: 0,
+    healingPower: b.healingPower || 1,
+    damageReduction: b.damageReduction || 0,
+    regen: b.regen || 0,
+    thorns: 0,
+    shield: 0,
+    magnetRadiusBonus: 0,
     mode: 'classic',
     upgradeStacks: {},
     taken: [],

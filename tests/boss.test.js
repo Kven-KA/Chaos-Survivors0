@@ -1,12 +1,15 @@
-// Тесты боссов: Мясник Бездны (волна 5) и Владыка Хаоса (волна 10).
+// Тесты боссов 2.0: Мясник Бездны (волна 5), Ткач Бездны (волна 10,
+// мини-босс) и Владыка Хаоса (волна 15, финальный босс).
 // Проверяются телеграфы, урон (включая регрессию NaN из-за touchDamage),
-// рывок, круговая нова, зоны взрыва, призыв прислужников и вторая фаза.
+// рывок, круговая нова, зоны взрыва, паутина, выводок, телепорт, призыв
+// прислужников и вторые фазы.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Boss, BOSS_DEFS } from '../public/js/entities/boss.js';
 import { Player } from '../public/js/entities/player.js';
+import { BOUNDS } from '../public/js/game/config.js';
 import { makeFx, makeAudio } from './_helpers.js';
 
 function makeBossGame(player) {
@@ -95,6 +98,33 @@ test('BOSS_DEFS: характеристики мини-босса и финал�
   assert.equal(b.chargeWindupEnraged, 0.7);
   assert.equal(b.slamWindup, 0.95);
   assert.equal(b.slamWindupEnraged, 0.78);
+
+  const w = BOSS_DEFS.weaver;
+  assert.equal(w.id, 'weaver');
+  assert.equal(w.name, 'Ткач Бездны');
+  assert.equal(w.title, 'Мини-босс');
+  assert.equal(w.hp, 2400);
+  assert.equal(w.radius, 50);
+  assert.equal(w.speed, 88);
+  assert.equal(w.xp, 320);
+  assert.equal(w.touchDamage, 13);
+  assert.equal(w.webDamage, 18);
+  assert.equal(w.webWindup, 0.95);
+  assert.equal(w.webWindupPhase2, 0.75);
+  assert.equal(w.webLength, 560);
+  assert.equal(w.webWidth, 58);
+  assert.equal(w.webCount, 3);
+  assert.equal(w.webCountPhase2, 4);
+  assert.equal(w.broodCount, 3);
+  assert.equal(w.broodCountPhase2, 4);
+  assert.equal(w.broodWindup, 0.9);
+  assert.equal(w.broodWindupPhase2, 0.72);
+  assert.equal(w.novaDamage, 12);
+  assert.equal(w.novaWindup, 0.8);
+  assert.equal(w.novaWindupPhase2, 0.64);
+  assert.equal(w.novaCount, 10);
+  assert.equal(w.novaCountPhase2, 14);
+  assert.equal(w.blinkDistance, 260);
 
   const c = BOSS_DEFS.chaoslord;
   assert.equal(c.id, 'chaoslord');
@@ -568,4 +598,338 @@ test('Владыка Хаоса: призыв и зоны не срабатыв�
   advance((dt) => boss.update(dt, h.game), 0.5);
   assert.equal(h.orbs.length, 0, 'мёртвый босс не выпускает нову');
   assert.equal(h.adds.length, 0, 'мёртвый босс не призывает прислужников');
+});
+
+test('Ткач Бездны: конструктор, характеристики и вторая фаза при HP ≤ 50%', () => {
+  const player = makePlayer('archer', 900, 700);
+  const h = makeBossGame(player);
+  const boss = new Boss('weaver', { x: 700, y: 500, facing: 0, dmgMul: 1 });
+  assert.equal(boss.bossId, 'weaver');
+  assert.equal(boss.isBoss, true);
+  assert.equal(boss.maxHp, 2400);
+  assert.equal(boss.hp, 2400);
+  assert.equal(boss.touchDamage, 13);
+  assert.equal(boss.phase, 1);
+  assert.equal(boss.lastAttack, null);
+  assert.equal(boss.patternIndex, 0);
+  assert.equal(boss.state, 'intro');
+  assert.equal(boss.stateTimer, 0.9);
+  assert.equal(boss.knockbackResist, 0.12);
+  assert.equal(boss.stunScale, 0.12);
+
+  boss.state = 'idle';
+  boss.attackCd = 99;
+  boss.touchCd = 99;
+  boss.blinkCd = 99;
+  const orbitBefore = boss.orbitDir;
+  boss.hp = boss.maxHp * 0.51;
+  boss.update(0.016, h.game);
+  assert.equal(boss.phase, 1);
+
+  boss.hp = boss.maxHp * 0.5;
+  boss.update(0.016, h.game);
+  assert.equal(boss.phase, 2);
+  assert.equal(boss.orbitDir, -orbitBefore);
+  assert.ok(h.fx.calls.texts.some((t) => String(t.text).includes('ПАУТИНА ПЛОТНЕЕТ')));
+  assert.ok(h.audio.played.includes('roar'));
+  assert.ok(h.fx.calls.shakes.length > 0);
+  assert.ok(Math.abs(boss.attackCd - 0.6) < 0.02, 'вторая фаза ускоряет следующую атаку');
+});
+
+test('Ткач Бездны: паутина-полосы (3 в первой фазе, 4 во второй), урон и замедление', () => {
+  // Первая фаза: 3 полосы с шагом 0.42 рад, замах 0.95 с.
+  {
+    const player = makePlayer('swordsman', 1100, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0, dmgMul: 1.5 });
+    boss.state = 'idle';
+    boss.blinkCd = 99;
+    boss.chooseWeaverAttack(h.game, 400);
+
+    assert.equal(boss.state, 'cast');
+    assert.equal(boss.castKind, 'web');
+    assert.equal(boss.lastAttack, 'web');
+    assert.equal(boss.webAngles.length, 3);
+    const lanes = h.fx.calls.telegraphs.filter((t) => t.shape === 'lane');
+    assert.equal(lanes.length, 3);
+    for (let i = 0; i < 3; i++) {
+      const t = lanes[i];
+      assert.equal(t.follow, boss);
+      assert.equal(t.length, 560);
+      assert.equal(t.width, 58);
+      assert.ok(Math.abs(t.life - 0.95) < 1e-9);
+      assert.equal(t.source, boss);
+      assert.equal(t.color, '190, 120, 255');
+      assert.ok(Math.abs(t.angle - [-0.42, 0, 0.42][i]) < 1e-9);
+    }
+    assert.ok(h.audio.played.includes('slamWarn'));
+    assert.equal(h.game.damageEvents.length, 0, 'во время замаха урона нет');
+
+    advance((dt) => boss.update(dt, h.game), 0.96);
+    assert.equal(boss.state, 'recover');
+    assert.deepEqual(h.game.damageEvents, [27], '18 × 1.5 = 27, игрок на центральной полосе');
+    assert.equal(player.slowTimer, 1.4);
+    assert.equal(player.slowMul, 0.55);
+    assert.ok(h.audio.played.includes('zone'));
+    assert.ok(boss.attackCd >= 0.8 && boss.attackCd <= 0.95);
+  }
+
+  // Вторая фаза: 4 полосы, замах 0.75 с, цвет ярче.
+  {
+    const player = makePlayer('archer', 1100, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.phase = 2;
+    boss.attackCd = 0;
+    boss.blinkCd = 99;
+    boss.chooseWeaverAttack(h.game, 400);
+    assert.equal(boss.castKind, 'web');
+    assert.equal(boss.webAngles.length, 4);
+    const lanes = h.fx.calls.telegraphs.filter((t) => t.shape === 'lane');
+    assert.equal(lanes.length, 4);
+    for (const t of lanes) {
+      assert.ok(Math.abs(t.life - 0.75) < 1e-9);
+      assert.equal(t.color, '255, 120, 220');
+    }
+    // Игрок вне всех полос: уходит вверх, перпендикулярно вееру.
+    player.x = 800;
+    player.y = 300;
+    advance((dt) => boss.update(dt, h.game), 0.78);
+    assert.equal(boss.state, 'recover');
+    assert.equal(h.game.damageEvents.length, 0, 'игрок вне полос не получает урон');
+  }
+});
+
+test('Ткач Бездны: выводок — 3 прислужника в первой фазе и 4 во второй', () => {
+  // Первая фаза: runner, runner, ground; телеграфы-круги 30 px, задержка 0.07 с.
+  {
+    const player = makePlayer('archer', 1200, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.state = 'idle';
+    boss.blinkCd = 99;
+    boss.patternIndex = 1; // brood
+    boss.lastAttack = 'web';
+    boss.chooseWeaverAttack(h.game, 400);
+    assert.equal(boss.castKind, 'brood');
+    assert.equal(boss.lastAttack, 'brood');
+    assert.equal(boss.pendingSummons.length, 3);
+    assert.deepEqual(boss.pendingSummons.map((s) => s.type), ['runner', 'runner', 'ground']);
+    for (let i = 0; i < 3; i++) {
+      assert.ok(Math.abs(boss.pendingSummons[i].timer - (0.9 + i * 0.07)) < 1e-9);
+    }
+    const circles = h.fx.calls.telegraphs.filter((t) => t.shape === 'circle');
+    assert.equal(circles.length, 3);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(circles[i].radius, 30);
+      assert.equal(circles[i].source, boss);
+      assert.ok(Math.abs(circles[i].life - (0.9 + i * 0.07)) < 1e-9);
+    }
+    assert.equal(h.adds.length, 0, 'прислужники появляются только после замаха');
+    advance((dt) => boss.update(dt, h.game), 0.95);
+    assert.equal(h.adds.length, 1, 'первый прислужник уже появился, остальные с задержкой');
+    advance((dt) => boss.update(dt, h.game), 0.2);
+    assert.equal(h.adds.length, 3);
+    assert.deepEqual(h.adds.map((a) => a.type), ['runner', 'runner', 'ground']);
+    assert.equal(boss.pendingSummons.length, 0);
+  }
+
+  // Вторая фаза: 4 прислужника (runner, runner, caster, runner), замах 0.72 с.
+  {
+    const player = makePlayer('archer', 1200, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.phase = 2;
+    boss.state = 'idle';
+    boss.blinkCd = 99;
+    boss.patternIndex = 1;
+    boss.lastAttack = 'web';
+    boss.chooseWeaverAttack(h.game, 400);
+    assert.equal(boss.castKind, 'brood');
+    assert.equal(boss.pendingSummons.length, 4);
+    assert.deepEqual(boss.pendingSummons.map((s) => s.type), ['runner', 'runner', 'caster', 'runner']);
+    assert.ok(Math.abs(boss.pendingSummons[0].timer - 0.72) < 1e-9);
+    const circles = h.fx.calls.telegraphs.filter((t) => t.shape === 'circle');
+    assert.ok(circles.every((t) => Math.abs(t.life - 0.72) < 0.25));
+    advance((dt) => boss.update(dt, h.game), 1.1);
+    assert.deepEqual(h.adds.map((a) => a.type), ['runner', 'runner', 'caster', 'runner']);
+  }
+});
+
+test('Ткач Бездны: круговая нова — 10 сфер в первой фазе и 14 во второй', () => {
+  // Первая фаза.
+  {
+    const player = makePlayer('archer', 1200, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0, dmgMul: 1.5 });
+    boss.state = 'idle';
+    boss.blinkCd = 99;
+    boss.patternIndex = 2; // nova
+    boss.lastAttack = 'web';
+    boss.chooseWeaverAttack(h.game, 400);
+    assert.equal(boss.castKind, 'nova');
+    const tel = h.fx.calls.telegraphs.at(-1);
+    assert.equal(tel.shape, 'radial');
+    assert.equal(tel.follow, boss);
+    assert.equal(tel.count, 10);
+    assert.equal(tel.radius, 620);
+    assert.ok(Math.abs(tel.life - 0.8) < 1e-9);
+    assert.equal(tel.color, '190, 120, 255');
+    assert.equal(h.orbs.length, 0);
+
+    advance((dt) => boss.update(dt, h.game), 0.82);
+    assert.equal(boss.state, 'recover');
+    assert.equal(h.orbs.length, 10);
+    for (let i = 0; i < 10; i++) {
+      const o = h.orbs[i];
+      assert.equal(o.source, 'weaver');
+      assert.equal(o.radius, 8.5);
+      assert.equal(o.range, 1080);
+      assert.equal(o.rgb, '190, 120, 255');
+      assert.ok(Math.abs(o.damage - 18) < 1e-9, '12 × 1.5 = 18');
+      assert.ok(Math.abs(Math.hypot(o.vx, o.vy) - 236) < 1e-6);
+      assert.ok(Math.abs(o.angle - (boss.castOffset + (i / 10) * Math.PI * 2)) < 1e-9);
+    }
+    assert.ok(h.audio.played.includes('slamWarn'));
+    assert.ok(h.audio.played.includes('nova'));
+  }
+
+  // Вторая фаза: 14 сфер, замах 0.64 с, скорость 252, цвет ярче.
+  {
+    const player = makePlayer('archer', 1200, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.phase = 2;
+    boss.state = 'idle';
+    boss.blinkCd = 99;
+    boss.patternIndex = 2;
+    boss.lastAttack = 'web';
+    boss.chooseWeaverAttack(h.game, 400);
+    assert.equal(boss.castKind, 'nova');
+    const tel = h.fx.calls.telegraphs.at(-1);
+    assert.equal(tel.count, 14);
+    assert.ok(Math.abs(tel.life - 0.64) < 1e-9);
+    assert.equal(tel.color, '255, 120, 220');
+    advance((dt) => boss.update(dt, h.game), 0.66);
+    assert.equal(h.orbs.length, 14);
+    for (const o of h.orbs) {
+      assert.ok(Math.abs(Math.hypot(o.vx, o.vy) - 252) < 1e-6);
+      assert.equal(o.rgb, '255, 120, 220');
+    }
+  }
+});
+
+test('Ткач Бездны: телепорт от игрока на 260 px, кулдаун 6/4.5 с и границы арены', () => {
+  // Первая фаза: игрок в 60 px — босс телепортируется и уходит в recover.
+  {
+    const player = makePlayer('archer', 860, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.state = 'idle';
+    boss.attackCd = 99;
+    boss.touchCd = 99;
+    boss.blinkCd = 0;
+    const dist = Math.hypot(boss.x - player.x, boss.y - player.y);
+    assert.ok(dist < 190);
+    boss.update(0.001, h.game);
+    assert.equal(boss.state, 'recover');
+    assert.ok(Math.abs(boss.stateTimer - 0.35) < 0.01);
+    assert.equal(boss.blinkCd, 6);
+    const moved = Math.hypot(boss.x - 800, boss.y - 600);
+    assert.ok(Math.abs(moved - 260) < 0.5, `дистанция телепорта ${moved}`);
+    const newDist = Math.hypot(boss.x - player.x, boss.y - player.y);
+    assert.ok(newDist > dist, 'босс телепортируется подальше от игрока');
+    assert.ok(h.audio.played.includes('enemyShoot'));
+    // Телепорт не срабатывает повторно, пока кулдаун не истёк.
+    boss.state = 'idle';
+    boss.attackCd = 0;
+    const xBefore = boss.x;
+    const yBefore = boss.y;
+    boss.chooseWeaverAttack = () => {};
+    boss.update(0.016, h.game);
+    assert.ok(Math.abs(boss.x - xBefore) <= 2 && Math.abs(boss.y - yBefore) <= 2);
+  }
+
+  // Вторая фаза: кулдаун телепорта 4.5 с.
+  {
+    const player = makePlayer('archer', 860, 600);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+    boss.phase = 2;
+    boss.state = 'idle';
+    boss.attackCd = 99;
+    boss.touchCd = 99;
+    boss.blinkCd = 0;
+    boss.update(0.001, h.game);
+    assert.equal(boss.blinkCd, 4.5);
+    assert.equal(boss.state, 'recover');
+  }
+
+  // У стены телепорт ограничен отступами 110 px от границ арены.
+  {
+    const player = makePlayer('archer', 190, 135);
+    const h = makeBossGame(player);
+    const boss = new Boss('weaver', { x: 130, y: 135, facing: 0 });
+    boss.state = 'idle';
+    boss.attackCd = 99;
+    boss.touchCd = 99;
+    boss.blinkCd = 0;
+    boss.update(0.001, h.game);
+    assert.ok(boss.x >= BOUNDS.minX + 110 && boss.x <= BOUNDS.maxX - 110, `x=${boss.x}`);
+    assert.ok(boss.y >= BOUNDS.minY + 110 && boss.y <= BOUNDS.maxY - 110, `y=${boss.y}`);
+  }
+});
+
+test('Ткач Бездны: порядок атак web → brood → nova, ближняя паутина и замена выводка', () => {
+  const player = makePlayer('archer', 1200, 600);
+  const h = makeBossGame(player);
+  const boss = new Boss('weaver', { x: 800, y: 600, facing: 0 });
+  boss.state = 'idle';
+  boss.blinkCd = 99;
+
+  // Дальняя дистанция: строгий порядок web → brood → nova → web.
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'web');
+  assert.equal(boss.patternIndex, 1);
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'brood');
+  assert.equal(boss.patternIndex, 2);
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'nova');
+  assert.equal(boss.patternIndex, 3);
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'web');
+  assert.equal(boss.patternIndex, 4);
+
+  // Вблизи (d < 170) и последняя атака не web — принудительная паутина без сдвига паттерна.
+  boss.lastAttack = 'nova';
+  boss.patternIndex = 1;
+  boss.chooseWeaverAttack(h.game, 100);
+  assert.equal(boss.lastAttack, 'web');
+  assert.equal(boss.castKind, 'web');
+  assert.equal(boss.patternIndex, 1, 'ближняя паутина не расходует шаг паттерна');
+  // Повторно вблизи паутина не навязывается — идёт обычный порядок (brood).
+  boss.chooseWeaverAttack(h.game, 100);
+  assert.equal(boss.lastAttack, 'brood');
+
+  // Если на арене уже 4 прислужника, brood заменяется на nova.
+  boss.patternIndex = 1; // brood
+  boss.lastAttack = 'web';
+  h.game.addsAlive = 4;
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'nova');
+  assert.equal(boss.castKind, 'nova');
+
+  // Во второй фазе лимит выше: при 4 прислужниках brood ещё разрешён, при 5 — nova.
+  boss.phase = 2;
+  h.game.addsAlive = 4;
+  boss.patternIndex = 1;
+  boss.lastAttack = 'nova';
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'brood');
+  h.game.addsAlive = 5;
+  boss.patternIndex = 1;
+  boss.lastAttack = 'web';
+  boss.chooseWeaverAttack(h.game, 400);
+  assert.equal(boss.lastAttack, 'nova');
 });

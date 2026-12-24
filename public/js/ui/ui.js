@@ -1,4 +1,4 @@
-// UI-контроллер: экраны, HUD, баннеры, карточки улучшений, результаты.
+// UI-контроллер: экраны, HUD, баннеры, карточки улучшений, результаты, лобби.
 // DOM-разметка находится в index.html, стили — в /css/style.css.
 
 import { CLASSES } from '../entities/classes.js';
@@ -7,7 +7,17 @@ import { clamp, formatTime, formatNumber } from '../core/utils.js';
 import { renderClassPreview } from '../render/sprites.js';
 
 const $ = (id) => document.getElementById(id);
-const PANEL_IDS = ['ov-pause', 'ov-upgrade', 'ov-victory', 'ov-defeat'];
+const PANEL_IDS = ['ov-pause', 'ov-upgrade', 'ov-victory', 'ov-defeat', 'ov-net-result'];
+const MODE_NAMES = {
+  classic: 'Classic Mode · 15 волн и финальный босс',
+  endless: 'Endless Mode · бесконечные волны',
+  chaos: 'Chaos Mode · случайные события Хаоса',
+};
+const MODE_SHORT = {
+  classic: 'Classic Mode',
+  endless: 'Endless Mode',
+  chaos: 'Chaos Mode',
+};
 
 function makeEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -19,6 +29,7 @@ function makeEl(tag, className, text) {
 export class UI {
   constructor(game) {
     this.game = game;
+    this.netClient = null;
     this._text = new Map();
     this._scale = new Map();
     this._bannerTimer = null;
@@ -26,6 +37,8 @@ export class UI {
     this._levelTimer = null;
     this._bossVisible = false;
     this._low = false;
+    this._lobbyBound = false;
+    this._lobbyStatusError = false;
 
     this.els = {
       hud: $('hud'),
@@ -36,11 +49,21 @@ export class UI {
       xpBar: $('xp-bar'),
       xpLevel: $('xp-level'),
       xpText: $('xp-text'),
+      manaBar: $('mana-bar'),
+      manaFill: $('mana-fill'),
+      manaText: $('mana-text'),
       hudWave: $('hud-wave'),
       hudObjective: $('hud-objective'),
       hudBossPreview: $('hud-boss-preview'),
       hudTime: $('hud-time'),
       hudKills: $('hud-kills'),
+      hudChaos: $('hud-chaos'),
+      hudChaosIcon: $('hud-chaos-icon'),
+      hudChaosName: $('hud-chaos-name'),
+      hudChaosTimer: $('hud-chaos-timer'),
+      hudChaosFill: $('hud-chaos-fill'),
+      hudNetDot: $('hud-net-dot'),
+      hudNetLabel: $('hud-net-label'),
       bossBar: $('boss-bar'),
       bossFill: $('boss-fill'),
       bossName: $('boss-name'),
@@ -52,6 +75,9 @@ export class UI {
 
       screenMenu: $('screen-menu'),
       screenClass: $('screen-class-select'),
+      screenMageSpec: $('screen-mage-spec'),
+      screenLobby: $('screen-lobby'),
+      mageSpecModeLabel: $('mage-spec-mode-label'),
       modalHelp: $('modal-help'),
 
       ovPause: $('ov-pause'),
@@ -70,9 +96,32 @@ export class UI {
       defeatUpgrades: $('defeat-upgrades'),
       defeatSub: $('defeat-sub'),
 
+      ovNetResult: $('ov-net-result'),
+      netResultPanel: $('net-result-panel'),
+      netResultEmblem: $('net-result-emblem'),
+      netResultEyebrow: $('net-result-eyebrow'),
+      netResultTitle: $('net-result-title'),
+      netResultSub: $('net-result-sub'),
+      netResultStats: $('net-result-stats'),
+      netResultUpgrades: $('net-result-upgrades'),
+
       menuRecords: $('menu-records'),
       menuEndlessRecords: $('menu-endless-records'),
+      menuChaosRecords: $('menu-chaos-records'),
       classModeLabel: $('class-mode-label'),
+
+      lobbyCodeBox: $('lobby-code-box'),
+      lobbyCode: $('lobby-code'),
+      lobbyStatus: $('lobby-status'),
+      lobbyClass: $('lobby-class'),
+      lobbyPlayers: $('lobby-players'),
+      lobbyPlayerCount: $('lobby-player-count'),
+      lobbyModeNote: $('lobby-mode-note'),
+      btnLobbyReady: $('btn-lobby-ready'),
+      btnLobbyStart: $('btn-lobby-start'),
+      btnLobbyCreate: $('btn-lobby-create'),
+      btnLobbyJoin: $('btn-lobby-join'),
+      lobbyCodeInput: $('lobby-code-input'),
     };
 
     this.bind();
@@ -88,16 +137,23 @@ export class UI {
     };
 
     // Главное меню
-    $('btn-play').addEventListener(
+    $('btn-play')?.addEventListener(
       'click',
       withSound(() => {
         g.audio.play('select');
         g.openClassSelect();
       })
     );
-    $('btn-howto').addEventListener('click', withSound(() => this.openHelp()));
+    $('btn-howto')?.addEventListener('click', withSound(() => this.openHelp()));
+    $('btn-multiplayer')?.addEventListener(
+      'click',
+      withSound(() => {
+        g.audio.play('select');
+        g.openLobby();
+      })
+    );
 
-    // Выбор режима (Classic / Endless)
+    // Выбор режима (Classic / Endless / Chaos)
     document.querySelectorAll('[data-select-mode]').forEach((btn) => {
       btn.addEventListener(
         'click',
@@ -118,7 +174,18 @@ export class UI {
         })
       );
     });
-    $('btn-class-back').addEventListener('click', withSound(() => g.toMenu()));
+    $('btn-class-back')?.addEventListener('click', withSound(() => g.toMenu()));
+
+    // Выбор стихии мага
+    document.querySelectorAll('[data-select-element]').forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        withSound(() => {
+          g.chooseMageElement(btn.dataset.selectElement);
+        })
+      );
+    });
+    $('btn-mage-spec-back')?.addEventListener('click', withSound(() => g.openClassSelect()));
 
     // Звук (все кнопки)
     ['btn-sound-menu', 'btn-sound-pause', 'btn-sound-hud'].forEach((id) => {
@@ -126,8 +193,18 @@ export class UI {
       if (el) el.addEventListener('click', () => g.toggleSound());
     });
 
+    // Громкость
+    for (const id of ['volume-menu', 'volume-pause']) {
+      const input = $(id);
+      if (!input) continue;
+      input.addEventListener('input', () => {
+        g.audio.unlock();
+        g.setVolume(Number(input.value) / 100);
+      });
+    }
+
     // HUD
-    $('btn-pause').addEventListener(
+    $('btn-pause')?.addEventListener(
       'click',
       withSound(() => {
         if (g.state === 'playing') g.togglePause(true);
@@ -135,52 +212,175 @@ export class UI {
     );
 
     // Пауза
-    $('btn-resume').addEventListener('click', withSound(() => g.resumeFromPause()));
-    $('btn-restart-pause').addEventListener(
+    $('btn-resume')?.addEventListener('click', withSound(() => g.resumeFromPause()));
+    $('btn-restart-pause')?.addEventListener(
       'click',
       withSound(() => {
         g.audio.play('select');
+        if (g.net || g.isNetGuest) {
+          this.setLobbyStatus('Перезапуск доступен только в одиночной игре', true);
+          g.returnToLobby();
+          return;
+        }
         g.startRun(g.classId);
       })
     );
-    $('btn-menu-pause').addEventListener('click', withSound(() => g.toMenu()));
+    $('btn-menu-pause')?.addEventListener('click', withSound(() => g.toMenu()));
 
     // Победа
-    $('btn-victory-retry').addEventListener(
+    $('btn-victory-retry')?.addEventListener(
       'click',
       withSound(() => {
         g.audio.play('select');
         g.startRun(g.classId);
       })
     );
-    $('btn-victory-class').addEventListener('click', withSound(() => g.openClassSelect()));
-    $('btn-victory-menu').addEventListener('click', withSound(() => g.toMenu()));
+    $('btn-victory-class')?.addEventListener('click', withSound(() => g.openClassSelect()));
+    $('btn-victory-menu')?.addEventListener('click', withSound(() => g.toMenu()));
 
     // Поражение
-    $('btn-defeat-retry').addEventListener(
+    $('btn-defeat-retry')?.addEventListener(
       'click',
       withSound(() => {
         g.audio.play('select');
         g.startRun(g.classId);
       })
     );
-    $('btn-defeat-class').addEventListener('click', withSound(() => g.openClassSelect()));
-    $('btn-defeat-menu').addEventListener('click', withSound(() => g.toMenu()));
+    $('btn-defeat-class')?.addEventListener('click', withSound(() => g.openClassSelect()));
+    $('btn-defeat-menu')?.addEventListener('click', withSound(() => g.toMenu()));
+
+    // Сетевой результат
+    $('btn-net-result-lobby')?.addEventListener('click', withSound(() => g.returnToLobby()));
+    $('btn-net-result-menu')?.addEventListener('click', withSound(() => g.toMenu()));
+
+    // Лобби: навигация (сетевая часть в bindNetwork)
+    $('btn-lobby-back')?.addEventListener(
+      'click',
+      withSound(async () => {
+        const nc = this.game.netClient;
+        if (nc) {
+          try {
+            await nc.leaveRoom();
+          } catch {
+            /* ignore */
+          }
+        }
+        g.toMenu();
+      })
+    );
 
     // Модалка «Как играть»
-    $('btn-help-close').addEventListener('click', withSound(() => this.closeHelp()));
-    $('btn-help-ok').addEventListener('click', withSound(() => this.closeHelp()));
-    this.els.modalHelp.addEventListener('click', (e) => {
+    $('btn-help-close')?.addEventListener('click', withSound(() => this.closeHelp()));
+    $('btn-help-ok')?.addEventListener('click', withSound(() => this.closeHelp()));
+    this.els.modalHelp?.addEventListener('click', (e) => {
       if (e.target === this.els.modalHelp) this.closeHelp();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && !this.els.modalHelp.classList.contains('hidden')) {
+      if (e.code === 'Escape' && !this.els.modalHelp?.classList.contains('hidden')) {
         this.closeHelp();
       }
     });
 
     window.addEventListener('resize', () => {
       if (g.state === 'classSelect') this.renderClassPreviews();
+    });
+  }
+
+  // Сетевая часть лобби подключается после создания NetworkClient в Game.
+  bindNetwork() {
+    const g = this.game;
+    const nc = g.netClient;
+    if (!nc || this._lobbyBound) return;
+    this.netClient = nc;
+    this._lobbyBound = true;
+
+    this.els.btnLobbyCreate?.addEventListener('click', async () => {
+      g.audio.unlock();
+      g.audio.play('click');
+      if (!nc.available) {
+        this.setLobbyStatus('Сетевой клиент не загружен. Запустите игру через сервер (npm start).', true);
+        return;
+      }
+      this._lobbyStatusError = false;
+      this.setLobbyStatus('Создаём комнату…');
+      try {
+        const classId = this.els.lobbyClass?.value || g.classId || 'archer';
+        await nc.createRoom({ name: 'Выживший', classId, mode: g.mode });
+        this.renderLobby(nc.room);
+        this.setLobbyStatus(`Комната ${nc.room.code} создана. Передайте код друзьям!`);
+      } catch (err) {
+        this.setLobbyStatus(err?.message || 'Не удалось создать комнату', true);
+      }
+    });
+
+    const joinRoom = async () => {
+      g.audio.unlock();
+      g.audio.play('click');
+      if (!nc.available) {
+        this.setLobbyStatus('Сетевой клиент не загружен. Запустите игру через сервер (npm start).', true);
+        return;
+      }
+      const code = (this.els.lobbyCodeInput?.value || '').trim().toUpperCase();
+      if (!code) {
+        this.setLobbyStatus('Введите код комнаты', true);
+        this.els.lobbyCodeInput?.focus();
+        return;
+      }
+      this._lobbyStatusError = false;
+      this.setLobbyStatus('Подключаемся к комнате…');
+      try {
+        const classId = this.els.lobbyClass?.value || g.classId || 'archer';
+        await nc.joinRoom({ code, name: '', classId });
+        this.renderLobby(nc.room);
+        this.setLobbyStatus(`Вы вошли в комнату ${nc.room.code}. Нажмите «Готов».`);
+      } catch (err) {
+        this.setLobbyStatus(err?.message || 'Не удалось войти в комнату', true);
+      }
+    };
+    this.els.btnLobbyJoin?.addEventListener('click', joinRoom);
+    this.els.lobbyCodeInput?.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter') joinRoom();
+    });
+
+    this.els.lobbyClass?.addEventListener('change', async () => {
+      const classId = this.els.lobbyClass.value;
+      g.classId = classId;
+      g.audio.play('select');
+      if (!nc.inRoom) return;
+      try {
+        await nc.setClass(classId);
+      } catch (err) {
+        this.setLobbyStatus(err?.message || 'Не удалось сменить класс', true);
+      }
+    });
+
+    this.els.btnLobbyReady?.addEventListener('click', async () => {
+      g.audio.unlock();
+      g.audio.play('click');
+      if (!nc.inRoom) return;
+      const me = nc.room.players.find((p) => p.id === nc.id);
+      try {
+        await nc.setReady(!me?.ready);
+      } catch (err) {
+        this.setLobbyStatus(err?.message || 'Не удалось изменить готовность', true);
+      }
+    });
+
+    this.els.btnLobbyStart?.addEventListener('click', async () => {
+      g.audio.unlock();
+      g.audio.play('select');
+      if (!nc.inRoom) return;
+      try {
+        await nc.startGame();
+      } catch (err) {
+        this.setLobbyStatus(err?.message || 'Не удалось начать бой', true);
+      }
+    });
+
+    nc.on('connection', (info) => {
+      if (!info.connected && g.state === 'lobby') {
+        this.setLobbyStatus(info.error || 'Нет связи с сервером', true);
+      }
     });
   }
 
@@ -193,59 +393,81 @@ export class UI {
   }
 
   hideMainScreens() {
-    this.els.screenMenu.classList.add('hidden');
-    this.els.screenClass.classList.add('hidden');
+    this.els.screenMenu?.classList.add('hidden');
+    this.els.screenClass?.classList.add('hidden');
+    this.els.screenMageSpec?.classList.add('hidden');
+    this.els.screenLobby?.classList.add('hidden');
   }
 
   showScreen(name) {
     this.hideAllPanels();
     this.closeHelp();
-    this.els.screenMenu.classList.toggle('hidden', name !== 'menu');
-    this.els.screenClass.classList.toggle('hidden', name !== 'classSelect');
+    this.els.screenMenu?.classList.toggle('hidden', name !== 'menu');
+    this.els.screenClass?.classList.toggle('hidden', name !== 'classSelect');
+    this.els.screenMageSpec?.classList.toggle('hidden', name !== 'mageSpec');
+    this.els.screenLobby?.classList.toggle('hidden', name !== 'lobby');
     if (name === 'classSelect') {
       this.updateModeSelection(this.game.mode);
       this.renderClassPreviews();
     }
+    if (name === 'mageSpec') {
+      const m = this.game.mode === 'endless' ? 'endless' : this.game.mode === 'chaos' ? 'chaos' : 'classic';
+      if (this.els.mageSpecModeLabel) {
+        this.els.mageSpecModeLabel.textContent = `Маг · ${MODE_SHORT[m] || MODE_SHORT.classic}`;
+      }
+    }
+    if (name === 'lobby') {
+      this.renderLobby(this.game.netClient?.room || null);
+    }
   }
 
   updateModeSelection(mode) {
-    const current = mode === 'endless' ? 'endless' : 'classic';
+    const current = mode === 'endless' ? 'endless' : mode === 'chaos' ? 'chaos' : 'classic';
     document.querySelectorAll('[data-select-mode]').forEach((btn) => {
       const active = btn.dataset.selectMode === current;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
     if (this.els.classModeLabel) {
-      this.els.classModeLabel.textContent =
-        current === 'endless' ? 'Endless Mode · бесконечные волны' : 'Classic Mode · 10 волн и финальный босс';
+      this.els.classModeLabel.textContent = MODE_NAMES[current];
+    }
+    if (this.els.lobbyModeNote) {
+      const room = this.game.netClient?.room;
+      const m = room?.mode || current;
+      this.els.lobbyModeNote.textContent = `Режим: ${MODE_SHORT[m] || MODE_NAMES[m]}`;
     }
   }
 
   setHudVisible(visible) {
-    this.els.hud.classList.toggle('hidden', !visible);
+    this.els.hud?.classList.toggle('hidden', !visible);
     if (!visible) {
-      this.els.bossBar.classList.add('hidden');
+      this.els.bossBar?.classList.add('hidden');
+      this.els.hudChaos?.classList.add('hidden');
       this._bossVisible = false;
     }
   }
 
   updateClassTheme(classId) {
-    this.els.hud.dataset.class = classId === 'swordsman' ? 'swordsman' : 'archer';
-    this.els.hudClassIcon.textContent = classId === 'swordsman' ? '⚔' : '➶';
+    const cls = CLASSES[classId] || CLASSES.archer;
+    if (this.els.hud) this.els.hud.dataset.class = cls.id;
+    if (this.els.hudClassIcon) this.els.hudClassIcon.textContent = cls.icon || '➶';
     this._low = false;
-    this.els.hud.classList.remove('low-hp');
+    this._manaVisible = null;
+    this._manaState = null;
+    this._manaElement = null;
+    this.els.hud?.classList.remove('low-hp');
     this._scale.clear();
     this._text.clear();
   }
 
   openHelp() {
-    this.els.modalHelp.classList.remove('hidden');
+    this.els.modalHelp?.classList.remove('hidden');
     const ok = $('btn-help-ok');
     if (ok) ok.focus({ preventScroll: true });
   }
 
   closeHelp() {
-    this.els.modalHelp.classList.add('hidden');
+    this.els.modalHelp?.classList.add('hidden');
   }
 
   renderClassPreviews() {
@@ -260,16 +482,103 @@ export class UI {
     }
   }
 
+  // ============================================================ ЛОББИ
+  setLobbyStatus(text, isError = false) {
+    const el = this.els.lobbyStatus;
+    if (!el) return;
+    el.textContent = text || '';
+    el.dataset.error = isError ? 'true' : 'false';
+    this._lobbyStatusError = !!isError;
+  }
+
+  renderLobby(room) {
+    const nc = this.game.netClient;
+    const myId = nc?.id || null;
+    const inRoom = !!room;
+    const me = inRoom ? room.players.find((p) => p.id === myId) : null;
+    const isHost = !!room && room.hostId === myId;
+
+    if (this.els.lobbyCodeBox) this.els.lobbyCodeBox.classList.toggle('hidden', !inRoom);
+    if (this.els.lobbyCode) this.els.lobbyCode.textContent = room?.code || '------';
+    if (this.els.lobbyClass) {
+      this.els.lobbyClass.disabled = !inRoom;
+      if (me?.classId) this.els.lobbyClass.value = me.classId;
+      else if (this.game.classId) this.els.lobbyClass.value = this.game.classId;
+    }
+    if (this.els.lobbyPlayerCount) {
+      this.els.lobbyPlayerCount.textContent = `${room ? room.players.length : 0} / 4`;
+    }
+    if (this.els.lobbyModeNote) {
+      const m = room?.mode || this.game.mode;
+      this.els.lobbyModeNote.textContent = `Режим: ${MODE_SHORT[m] || MODE_NAMES[m]}`;
+    }
+
+    const cont = this.els.lobbyPlayers;
+    if (cont) {
+      cont.replaceChildren();
+      if (!room) {
+        cont.appendChild(makeEl('div', 'lobby-empty', 'Пока никого. Создайте комнату или введите код.'));
+      } else {
+        for (const p of room.players) {
+          const cls = CLASSES[p.classId] || CLASSES.archer;
+          const row = makeEl('div', 'lobby-player');
+          if (p.id === myId) row.classList.add('is-me');
+          row.style.setProperty('--accent', cls.color);
+          row.style.setProperty('--accent-rgb', hexToRgb(cls.color));
+          const icon = makeEl('span', 'lobby-player-icon', cls.icon);
+          const info = makeEl('div', 'lobby-player-info');
+          const nameText = `${p.name}${p.id === myId ? ' (вы)' : ''}`;
+          info.append(
+            makeEl('div', 'lobby-player-name', nameText),
+            makeEl('div', 'lobby-player-class', `${cls.name} · ${cls.role}`)
+          );
+          const badges = makeEl('div', 'lobby-player-badges');
+          if (p.isHost || p.id === room.hostId) badges.appendChild(makeEl('span', 'lobby-badge host', 'Хост'));
+          if (p.ready) badges.appendChild(makeEl('span', 'lobby-badge ready', 'Готов'));
+          else badges.appendChild(makeEl('span', 'lobby-badge', 'Не готов'));
+          row.append(icon, info, badges);
+          cont.appendChild(row);
+        }
+      }
+    }
+
+    if (this.els.btnLobbyReady) {
+      const disabled = !room || !me || isHost || room.state !== 'lobby';
+      this.els.btnLobbyReady.disabled = disabled;
+      this.els.btnLobbyReady.textContent = me?.ready ? 'Не готов' : 'Готов';
+    }
+    if (this.els.btnLobbyStart) {
+      const othersReady = !!room && room.players.every((p) => p.id === room.hostId || p.ready);
+      const disabled = !room || !isHost || room.state !== 'lobby' || !othersReady;
+      this.els.btnLobbyStart.disabled = disabled;
+      const span = this.els.btnLobbyStart.querySelector('.btn-text');
+      if (span) span.textContent = room?.state === 'playing' ? 'Бой идёт…' : 'Начать бой';
+    }
+    if (this.els.btnLobbyCreate) {
+      this.els.btnLobbyCreate.textContent = inRoom ? 'Создать новую комнату' : 'Создать комнату';
+    }
+
+    if (room && !this._lobbyStatusError) {
+      this.setLobbyStatus(
+        isHost
+          ? 'Вы хост. Дождитесь готовности игроков и начните бой.'
+          : 'Выберите класс и нажмите «Готов».'
+      );
+    } else if (!room && !this._lobbyStatusError && this.els.lobbyStatus?.textContent === '') {
+      this.setLobbyStatus('Не подключено');
+    }
+  }
+
   // ============================================================ ПАУЗА
   showPause() {
     this.hideAllPanels();
-    this.els.ovPause.classList.remove('hidden');
+    this.els.ovPause?.classList.remove('hidden');
     const btn = $('btn-resume');
     if (btn) btn.focus({ preventScroll: true });
   }
 
   hidePause() {
-    this.els.ovPause.classList.add('hidden');
+    this.els.ovPause?.classList.add('hidden');
   }
 
   // ============================================================ УЛУЧШЕНИЯ
@@ -286,6 +595,7 @@ export class UI {
       this.els.upgradeEyebrow.textContent = `Этап улучшений · после волны ${wave} из ${FINAL_WAVE}`;
     }
     const cont = this.els.upgradeCards;
+    if (!cont) return;
     cont.replaceChildren();
 
     choices.forEach((u, index) => {
@@ -315,7 +625,7 @@ export class UI {
       cont.appendChild(card);
     });
 
-    this.els.ovUpgrade.classList.remove('hidden');
+    this.els.ovUpgrade?.classList.remove('hidden');
     const first = cont.querySelector('.upgrade-card');
     if (first) {
       setTimeout(() => {
@@ -325,42 +635,50 @@ export class UI {
   }
 
   hideUpgrade() {
-    this.els.ovUpgrade.classList.add('hidden');
-    this.els.upgradeCards.replaceChildren();
+    this.els.ovUpgrade?.classList.add('hidden');
+    this.els.upgradeCards?.replaceChildren();
   }
 
   // ============================================================ РЕЗУЛЬТАТЫ
   fillStats(container, stats, mode) {
+    if (!container) return;
     const items = [];
-    items.push({ label: 'Герой', value: stats.className });
+    items.push({ label: 'Герой', value: stats.className || '—' });
     if (mode === 'victory') {
       items.push({ label: 'Время', value: stats.timeStr, highlight: !!stats.newRecord });
       items.push({ label: 'Убито врагов', value: formatNumber(stats.kills) });
       items.push({ label: 'Уровень героя', value: String(stats.level) });
       items.push({
         label: stats.newRecord ? 'Новый рекорд!' : 'Лучшее время',
-        value: formatTime(stats.bestTime),
+        value: formatTime(stats.bestTime || stats.time),
         highlight: !!stats.newRecord,
       });
-      items.push({ label: 'Побед всего', value: formatNumber(stats.victories) });
+      items.push({ label: 'Побед всего', value: formatNumber(stats.victories || 0) });
     } else if (stats.mode === 'endless') {
       items.push({ label: 'Волна', value: `Волна ${stats.wave}` });
       items.push({ label: 'Время', value: stats.timeStr });
       items.push({ label: 'Убито врагов', value: formatNumber(stats.kills) });
       items.push({ label: 'Уровень героя', value: String(stats.level) });
-      items.push({ label: 'Нанесено урона', value: formatNumber(stats.damageDealt) });
-      items.push({ label: 'Получено урона', value: formatNumber(stats.damageTaken) });
+      items.push({ label: 'Нанесено урона', value: formatNumber(stats.damageDealt || 0) });
+      items.push({ label: 'Получено урона', value: formatNumber(stats.damageTaken || 0) });
       if (stats.endlessRecords) {
         items.push({ label: 'Рекорд волны', value: String(stats.endlessRecords.maxWave), highlight: true });
         items.push({ label: 'Рекорд времени', value: formatTime(stats.endlessRecords.maxTime) });
       }
+    } else if (stats.mode === 'chaos') {
+      items.push({ label: 'Волна', value: `${clamp(stats.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE}` });
+      items.push({ label: 'Время', value: stats.timeStr });
+      items.push({ label: 'Убито врагов', value: formatNumber(stats.kills) });
+      items.push({ label: 'Уровень героя', value: String(stats.level) });
+      items.push({ label: 'Событий пережито', value: String(stats.chaosEventsSurvived || 0) });
+      items.push({ label: 'Нанесено урона', value: formatNumber(stats.damageDealt || 0) });
     } else {
       items.push({ label: 'Волна', value: `${clamp(stats.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE}` });
       items.push({ label: 'Время', value: stats.timeStr });
       items.push({ label: 'Убито врагов', value: formatNumber(stats.kills) });
       items.push({ label: 'Уровень героя', value: String(stats.level) });
-      items.push({ label: 'Нанесено урона', value: formatNumber(stats.damageDealt) });
-      items.push({ label: 'Получено урона', value: formatNumber(stats.damageTaken) });
+      items.push({ label: 'Нанесено урона', value: formatNumber(stats.damageDealt || 0) });
+      items.push({ label: 'Получено урона', value: formatNumber(stats.damageTaken || 0) });
     }
 
     container.replaceChildren();
@@ -372,6 +690,7 @@ export class UI {
   }
 
   fillUpgrades(container, upgrades) {
+    if (!container) return;
     container.replaceChildren();
     if (!upgrades || upgrades.length === 0) {
       container.classList.add('hidden');
@@ -395,7 +714,7 @@ export class UI {
       : `Владыка Хаоса повержен за ${stats.timeStr}. Арена снова свободна.`;
     this.fillStats(this.els.victoryStats, stats, 'victory');
     this.fillUpgrades(this.els.victoryUpgrades, stats.upgrades);
-    this.els.ovVictory.classList.remove('hidden');
+    this.els.ovVictory?.classList.remove('hidden');
     const btn = $('btn-victory-retry');
     if (btn) btn.focus({ preventScroll: true });
   }
@@ -409,6 +728,11 @@ export class UI {
     if (stats.mode === 'endless') {
       const bestWave = stats.endlessRecords ? stats.endlessRecords.maxWave : stats.wave;
       this.els.defeatSub.textContent = `Волна ${stats.wave} в бесконечном режиме стала последней. Рекорд: волна ${bestWave}. Попробуйте ещё!`;
+    } else if (stats.mode === 'chaos') {
+      this.els.defeatSub.textContent =
+        stats.wave >= FINAL_WAVE
+          ? 'Владыка Хаоса оказался сильнее… но в этот раз. Попробуйте ещё!'
+          : `Хаос поглотил героя на волне ${clamp(stats.wave, 1, FINAL_WAVE)} из ${FINAL_WAVE}. Событий пережито: ${stats.chaosEventsSurvived || 0}.`;
     } else {
       this.els.defeatSub.textContent =
         stats.wave >= FINAL_WAVE
@@ -417,14 +741,53 @@ export class UI {
     }
     this.fillStats(this.els.defeatStats, stats, 'defeat');
     this.fillUpgrades(this.els.defeatUpgrades, stats.upgrades);
-    this.els.ovDefeat.classList.remove('hidden');
+    this.els.ovDefeat?.classList.remove('hidden');
     const btn = $('btn-defeat-retry');
     if (btn) btn.focus({ preventScroll: true });
+  }
+
+  showNetworkResult(result, stats) {
+    this.hideAllPanels();
+    this.hideMainScreens();
+    this.clearBanner();
+    this.setHudVisible(false);
+    const win = result === 'victory';
+    const panel = this.els.netResultPanel;
+    if (panel) {
+      panel.classList.toggle('victory', win);
+      panel.classList.toggle('defeat', !win);
+    }
+    if (this.els.netResultEmblem) {
+      this.els.netResultEmblem.textContent = win ? '✦' : '☠';
+      this.els.netResultEmblem.classList.toggle('victory-emblem', win);
+      this.els.netResultEmblem.classList.toggle('defeat-emblem', !win);
+    }
+    if (this.els.netResultEyebrow) {
+      this.els.netResultEyebrow.textContent = win ? 'Команда победила' : 'Команда пала';
+    }
+    if (this.els.netResultTitle) {
+      this.els.netResultTitle.textContent = win ? 'Победа!' : 'Поражение';
+    }
+    if (this.els.netResultSub) {
+      this.els.netResultSub.textContent = win
+        ? 'Владыка Хаоса повержен общими усилиями. Арена свободна!'
+        : `Сетевая вылазка завершилась на волне ${stats?.wave ?? '—'}. Попробуйте ещё раз!`;
+    }
+    this.fillStats(this.els.netResultStats, stats || {}, win ? 'victory' : 'defeat');
+    this.fillUpgrades(this.els.netResultUpgrades, stats?.upgrades);
+    this.els.ovNetResult?.classList.remove('hidden');
+    const btn = $('btn-net-result-lobby');
+    if (btn) btn.focus({ preventScroll: true });
+  }
+
+  hideNetworkResult() {
+    this.els.ovNetResult?.classList.add('hidden');
   }
 
   // ============================================================ БАННЕР
   showBanner(title, subtitle, variant = 'wave') {
     const b = this.els.banner;
+    if (!b) return;
     this.els.bannerTitle.textContent = title || '';
     this.els.bannerSub.textContent = subtitle || '';
     b.dataset.variant = variant;
@@ -434,7 +797,7 @@ export class UI {
 
     clearTimeout(this._bannerTimer);
     clearTimeout(this._bannerFadeTimer);
-    const hold = variant === 'boss' ? 2450 : 1900;
+    const hold = variant === 'boss' ? 2450 : variant === 'chaos' ? 3200 : 1900;
     this._bannerFadeTimer = setTimeout(() => {
       b.classList.add('fade');
     }, hold);
@@ -447,8 +810,8 @@ export class UI {
   clearBanner() {
     clearTimeout(this._bannerTimer);
     clearTimeout(this._bannerFadeTimer);
-    this.els.banner.classList.remove('show', 'fade');
-    this.els.banner.classList.add('hidden');
+    this.els.banner?.classList.remove('show', 'fade');
+    this.els.banner?.classList.add('hidden');
   }
 
   // ============================================================ HUD
@@ -461,7 +824,7 @@ export class UI {
 
   _setScale(key, el, ratio) {
     if (!el) return;
-    const v = Math.round(clamp(ratio, 0, 1) * 1000) / 1000;
+    const v = Math.round(clamp(Number.isFinite(ratio) ? ratio : 0, 0, 1) * 1000) / 1000;
     if (this._scale.get(key) === v) return;
     this._scale.set(key, v);
     el.style.transform = `scaleX(${v})`;
@@ -470,7 +833,7 @@ export class UI {
   updateHud() {
     const g = this.game;
     const p = g.player;
-    if (!p || !this.els.hud || g.state === 'menu' || g.state === 'classSelect') return;
+    if (!p || !this.els.hud || g.state === 'menu' || g.state === 'classSelect' || g.state === 'mageSpec' || g.state === 'lobby') return;
 
     // Здоровье и опыт
     this._setScale('hp', this.els.hpFill, p.hp / p.maxHp);
@@ -485,9 +848,41 @@ export class UI {
     this._setText('xpLevel', this.els.xpLevel, `Ур. ${p.level}`);
     this._setText('xpText', this.els.xpText, `${Math.floor(p.xp)} / ${p.xpToNext}`);
 
+    // Мана мага (2.1): видна только классам с ресурсом маны.
+    if (this.els.manaBar) {
+      const hasMana = Number.isFinite(p.maxMana) && p.maxMana > 0;
+      if (hasMana !== this._manaVisible) {
+        this._manaVisible = hasMana;
+        this.els.manaBar.classList.toggle('hidden', !hasMana);
+      }
+      if (hasMana) {
+        const manaRatio = p.maxMana > 0 ? p.mana / p.maxMana : 0;
+        this._setScale('mana', this.els.manaFill, manaRatio);
+        const total = Math.round(p.maxMana);
+        const cur = Math.max(0, Math.round(Number.isFinite(p.mana) ? p.mana : 0));
+        const stateLabel = p.manaExhausted ? ' · истощение' : p.empowered ? ' · усиление' : '';
+        this._setText('manaText', this.els.manaText, `${cur} / ${total}${stateLabel}`);
+        const barState = p.manaExhausted ? 'exhausted' : p.empowered ? 'empowered' : 'normal';
+        if (this._manaState !== barState) {
+          this._manaState = barState;
+          this.els.manaBar.dataset.state = barState;
+        }
+      }
+      if (p.mageElement && this.els.manaBar) {
+        if (this._manaElement !== p.mageElement) {
+          this._manaElement = p.mageElement;
+          this.els.manaBar.dataset.element = p.mageElement;
+        }
+      }
+    }
+
     // Волна, цель, время, убийства
     const endless = g.mode === 'endless';
-    const waveText = endless ? `Волна ${g.wave} · Endless` : `Волна ${clamp(g.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE}`;
+    const chaos = g.mode === 'chaos';
+    let waveText;
+    if (endless) waveText = `Волна ${g.wave} · Endless`;
+    else if (chaos) waveText = `Волна ${clamp(g.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE} · Chaos`;
+    else waveText = `Волна ${clamp(g.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE}`;
     this._setText('wave', this.els.hudWave, waveText);
 
     let objective;
@@ -513,12 +908,45 @@ export class UI {
     this._setText('time', this.els.hudTime, formatTime(g.time));
     this._setText('kills', this.els.hudKills, String(g.kills));
 
+    // Сетевой индикатор
+    if (this.els.hudNetDot && this.els.hudNetLabel) {
+      const inNet = !!g.net;
+      this.els.hudNetDot.classList.toggle('hidden', !inNet);
+      this.els.hudNetLabel.classList.toggle('hidden', !inNet);
+      if (inNet) {
+        const n = g.netClient?.room?.players?.length;
+        const role = g.isNetGuest ? 'Гость' : 'Хост';
+        this.els.hudNetLabel.textContent = n ? `${role} · ${n} игр.` : role;
+      }
+    }
+
+    // Chaos-событие
+    if (this.els.hudChaos) {
+      const ch = g.mode === 'chaos' ? g.chaos : null;
+      const showChaos = !!(ch && ch.current && ch.phase !== 'idle');
+      this.els.hudChaos.classList.toggle('hidden', !showChaos);
+      if (showChaos) {
+        const ev = ch.current;
+        const warning = ch.phase === 'warning';
+        const total = warning ? ev.warning : ev.duration;
+        this.els.hudChaos.dataset.phase = warning ? 'warning' : 'active';
+        this._setText('chaosIcon', this.els.hudChaosIcon, ev.icon || '✦');
+        this._setText(
+          'chaosName',
+          this.els.hudChaosName,
+          `${warning ? 'Скоро' : 'Хаос'}: ${ev.name}`
+        );
+        this._setText('chaosTimer', this.els.hudChaosTimer, `${Math.max(0, ch.phaseTimer).toFixed(1)} с`);
+        this._setScale('chaosFill', this.els.hudChaosFill, total > 0 ? ch.phaseTimer / total : 0);
+      }
+    }
+
     // Полоса босса
     const boss = g.boss && !g.boss.dead ? g.boss : null;
     const showBoss = !!boss && (g.state === 'playing' || g.state === 'paused' || g.state === 'upgrade' || g.state === 'defeat');
     if (showBoss !== this._bossVisible) {
       this._bossVisible = showBoss;
-      this.els.bossBar.classList.toggle('hidden', !showBoss);
+      this.els.bossBar?.classList.toggle('hidden', !showBoss);
     }
     if (showBoss) {
       this._setText('bossName', this.els.bossName, boss.name);
@@ -568,7 +996,20 @@ export class UI {
     }
   }
 
-  updateMenuRecords(records, endlessRecords) {
+  updateVolumeControls(volume) {
+    const pct = Math.round(clamp(Number.isFinite(volume) ? volume : 0.7, 0, 1) * 100);
+    for (const [inputId, valueId] of [
+      ['volume-menu', 'volume-menu-value'],
+      ['volume-pause', 'volume-pause-value'],
+    ]) {
+      const input = $(inputId);
+      const value = $(valueId);
+      if (input) input.value = String(pct);
+      if (value) value.textContent = `${pct}%`;
+    }
+  }
+
+  updateMenuRecords(records, endlessRecords, chaosRecords) {
     const el = this.els.menuRecords;
     if (el) {
       if (records && records.victories > 0) {
@@ -586,5 +1027,19 @@ export class UI {
         endlessEl.textContent = 'Endless — рекордов пока нет: проверьте, сколько волн вы переживёте';
       }
     }
+    const chaosEl = this.els.menuChaosRecords;
+    if (chaosEl) {
+      if (chaosRecords && chaosRecords.eventsSurvived > 0) {
+        chaosEl.textContent = `Chaos Mode — событий пережито: ${chaosRecords.eventsSurvived} · лучшая волна: ${chaosRecords.bestWave}`;
+      } else {
+        chaosEl.textContent = 'Chaos Mode — событий пережито: 0';
+      }
+    }
   }
+}
+
+function hexToRgb(hex) {
+  if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return '147, 197, 253';
+  const n = parseInt(hex.slice(1), 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
 }

@@ -60,6 +60,7 @@ export class EnemyBase {
 
   takeDamage(amount, game, opts = {}) {
     if (this.dead) return 0;
+    if (!Number.isFinite(amount)) return 0;
     const dmg = Math.max(1, Math.round(amount));
     this.hp -= dmg;
     this.flash = 1;

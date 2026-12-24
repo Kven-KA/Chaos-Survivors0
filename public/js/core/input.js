@@ -220,23 +220,41 @@ export class Input {
     return as.active && Math.hypot(as.x, as.y) > 0.28;
   }
 
-  // Возвращает {angle, firing} либо null, если направление не задано.
+  // Возвращает {angle, firing, ...} либо null, если направление не задано.
+  // Для мага дополнительно отдаёт точку прицела в мире (мышь) либо
+  // направление/отклонение стика, а также признак удержания способности.
   getAim(player, camera) {
     const as = this.aimStick;
     if (as.active) {
       const len = Math.hypot(as.x, as.y);
       if (len > 0.28) {
-        return { angle: Math.atan2(as.y, as.x), firing: true };
+        const stickLen = Math.min(1, len);
+        return {
+          angle: Math.atan2(as.y, as.x),
+          firing: true,
+          stick: true,
+          stickLen,
+          // Удержание правого стика — это и есть удержание способности мага.
+          empower: true,
+        };
       }
     }
 
-    if (this.mouse.moved && this.canvas) {
+    if (this.mouse.moved && this.canvas && camera && typeof camera.screenToWorld === 'function') {
       const rect = this.canvas.getBoundingClientRect();
       const sx = this.mouse.cx - rect.left;
       const sy = this.mouse.cy - rect.top;
       const world = camera.screenToWorld(sx, sy);
       const angle = Math.atan2(world.y - player.y, world.x - player.x);
-      return { angle, firing: this.mouse.down };
+      return {
+        angle,
+        firing: this.mouse.down,
+        stick: false,
+        stickLen: 0,
+        empower: this.mouse.down,
+        worldX: world.x,
+        worldY: world.y,
+      };
     }
     return null;
   }

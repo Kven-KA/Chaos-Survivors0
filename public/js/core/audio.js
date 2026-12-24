@@ -2,6 +2,13 @@
 // Контекст создаётся только после действия пользователя (unlock).
 
 const STORAGE_KEY = 'chaos-survivors-sound';
+const VOLUME_KEY = 'chaos-survivors-volume';
+const MASTER_SCALE = 0.78;
+
+function clampVolume(v) {
+  if (!Number.isFinite(v)) return 0.7;
+  return Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+}
 
 export class AudioSystem {
   constructor() {
@@ -9,6 +16,7 @@ export class AudioSystem {
     this.master = null;
     this.noiseBuffer = null;
     this.enabled = true;
+    this.volume = 0.7;
     this.last = {};
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
@@ -16,6 +24,36 @@ export class AudioSystem {
     } catch {
       /* localStorage может быть недоступен */
     }
+    try {
+      const savedVol = Number(window.localStorage.getItem(VOLUME_KEY));
+      if (Number.isFinite(savedVol)) this.volume = clampVolume(savedVol);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  applyGain(immediate = false) {
+    if (!this.master || !this.ctx) return;
+    const target = this.enabled ? this.volume * MASTER_SCALE : 0;
+    const now = this.ctx.currentTime;
+    this.master.gain.cancelScheduledValues(now);
+    if (immediate) this.master.gain.setValueAtTime(target, now);
+    else this.master.gain.setTargetAtTime(target, now, 0.03);
+  }
+
+  getVolume() {
+    return this.volume;
+  }
+
+  setVolume(v) {
+    this.volume = clampVolume(v);
+    try {
+      window.localStorage.setItem(VOLUME_KEY, String(this.volume));
+    } catch {
+      /* ignore */
+    }
+    this.applyGain();
+    return this.volume;
   }
 
   unlock() {
@@ -33,7 +71,7 @@ export class AudioSystem {
     try {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.55;
+      this.master.gain.value = this.enabled ? this.volume * MASTER_SCALE : 0;
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -18;
       comp.knee.value = 24;
@@ -68,10 +106,7 @@ export class AudioSystem {
     if (on) {
       this.unlock();
     }
-    if (this.master && this.ctx) {
-      this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.master.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.03);
-    }
+    this.applyGain();
   }
 
   toggle() {
@@ -156,7 +191,7 @@ export class AudioSystem {
   play(name) {
     if (!this.enabled || !this.ctx) return;
     const now = performance.now();
-    const minGap = { pickup: 45, shoot: 35, hit: 30, kill: 45, click: 30 }[name] ?? 20;
+    const minGap = { pickup: 45, shoot: 35, hit: 30, kill: 45, click: 30, cast: 60, slam: 90, chaosWarn: 250 }[name] ?? 20;
     if (this.last[name] && now - this.last[name] < minGap) return;
     this.last[name] = now;
 
@@ -175,6 +210,18 @@ export class AudioSystem {
       case 'slash':
         this.noise({ dur: 0.2, vol: 0.3, type: 'bandpass', freq: 1500, freqEnd: 320, q: 0.9 });
         this.tone({ freq: 320, freqEnd: 100, type: 'sawtooth', dur: 0.14, vol: 0.06 });
+        break;
+      case 'cast':
+        this.tone({ freq: 420, freqEnd: 960, type: 'triangle', dur: 0.18, vol: 0.12 });
+        this.tone({ freq: 630, freqEnd: 1260, type: 'sine', dur: 0.22, vol: 0.07, delay: 0.04 });
+        this.noise({ dur: 0.18, vol: 0.1, type: 'bandpass', freq: 900, freqEnd: 2600, q: 2.2 });
+        break;
+      case 'pulse':
+        this.tone({ freq: 392, freqEnd: 784, type: 'sine', dur: 0.32, vol: 0.1 });
+        this.tone({ freq: 588, freqEnd: 1176, type: 'triangle', dur: 0.36, vol: 0.06, delay: 0.04 });
+        break;
+      case 'heal':
+        this.arpeggio([660, 880, 1100], 0.06, { type: 'sine', dur: 0.2, vol: 0.08 });
         break;
       case 'hit':
         this.tone({ freq: 200, freqEnd: 95, type: 'square', dur: 0.06, vol: 0.1 });
@@ -252,6 +299,18 @@ export class AudioSystem {
         this.arpeggio([523, 659, 784, 1047, 1319, 1568], 0.13, { type: 'triangle', dur: 0.5, vol: 0.14 });
         this.tone({ freq: 261, type: 'sine', dur: 1.6, vol: 0.1, attack: 0.2 });
         this.tone({ freq: 392, type: 'sine', dur: 1.6, vol: 0.08, attack: 0.2 });
+        break;
+      case 'chaosWarn':
+        this.tone({ freq: 310, freqEnd: 620, type: 'triangle', dur: 0.35, vol: 0.1, attack: 0.04 });
+        this.tone({ freq: 155, freqEnd: 310, type: 'sine', dur: 0.45, vol: 0.08, delay: 0.08 });
+        break;
+      case 'chaosEvent':
+        this.arpeggio([262, 392, 523, 784], 0.085, { type: 'triangle', dur: 0.35, vol: 0.12 });
+        this.noise({ dur: 0.55, vol: 0.16, type: 'bandpass', freq: 500, freqEnd: 3400, q: 1.1 });
+        break;
+      case 'chaosEnd':
+        this.arpeggio([784, 523, 392, 262], 0.095, { type: 'sine', dur: 0.32, vol: 0.09 });
+        this.noise({ dur: 0.4, vol: 0.08, type: 'highpass', freq: 2200, freqEnd: 400 });
         break;
       case 'defeat':
         this.arpeggio([330, 262, 196, 147], 0.2, { type: 'sawtooth', dur: 0.5, vol: 0.09 });

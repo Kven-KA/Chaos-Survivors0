@@ -11,6 +11,7 @@ import {
   getUpgradeSummary,
 } from '../public/js/game/upgrades.js';
 import { Player } from '../public/js/entities/player.js';
+import { STAT_CAPS } from '../public/js/game/config.js';
 import { makeGame } from './_helpers.js';
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
@@ -22,40 +23,66 @@ function take(player, id) {
   return up;
 }
 
-test('пул улучшений лучника: 4 общих + дальность + 2 уникальных', () => {
+test('пул улучшений лучника: 8 общих + 3 уникальных/комбинированных', () => {
   const p = new Player('archer', 500, 600);
   const pool = createUpgradePool(p);
   assert.deepEqual(
     pool.map((u) => u.id),
-    ['damage', 'speed', 'vitality', 'attackSpeed', 'range', 'pierce', 'doubleShot']
+    [
+      'damage',
+      'speed',
+      'vitality',
+      'attackSpeed',
+      'armor',
+      'regen',
+      'healing',
+      'range',
+      'pierce',
+      'doubleShot',
+      'stormVolley',
+    ]
   );
   for (const u of pool) {
     assert.ok(u.title.length > 0 && u.desc.length > 0 && u.icon.length > 0);
     assert.equal(typeof u.apply, 'function');
   }
   const signatures = pool.filter((u) => u.signature).map((u) => u.id);
-  assert.deepEqual(signatures, ['pierce', 'doubleShot']);
-  for (const id of ['pierce', 'doubleShot']) {
+  assert.deepEqual(signatures, ['pierce', 'doubleShot', 'stormVolley']);
+  for (const id of ['pierce', 'doubleShot', 'stormVolley']) {
     const u = pool.find((x) => x.id === id);
     assert.equal(u.once, true);
-    assert.equal(u.tag, 'Уникальное');
   }
+  assert.equal(pool.find((x) => x.id === 'pierce').tag, 'Уникальное');
+  assert.equal(pool.find((x) => x.id === 'doubleShot').tag, 'Уникальное');
+  assert.equal(pool.find((x) => x.id === 'stormVolley').tag, 'Комбинированное');
   // Общие категории не одноразовые.
-  for (const id of ['damage', 'speed', 'vitality', 'attackSpeed', 'range']) {
+  for (const id of ['damage', 'speed', 'vitality', 'attackSpeed', 'range', 'armor', 'regen', 'healing']) {
     assert.notEqual(pool.find((x) => x.id === id).once, true);
   }
 });
 
-test('пул улучшений мечника: 4 общих + дальность + 2 уникальных', () => {
+test('пул улучшений мечника: 8 общих + 3 уникальных/комбинированных', () => {
   const p = new Player('swordsman', 500, 600);
   const pool = createUpgradePool(p);
   assert.deepEqual(
     pool.map((u) => u.id),
-    ['damage', 'speed', 'vitality', 'attackSpeed', 'range', 'bloodlust', 'crushing']
+    [
+      'damage',
+      'speed',
+      'vitality',
+      'attackSpeed',
+      'armor',
+      'regen',
+      'healing',
+      'range',
+      'bloodlust',
+      'crushing',
+      'titanCleave',
+    ]
   );
   const signatures = pool.filter((u) => u.signature).map((u) => u.id);
-  assert.deepEqual(signatures, ['bloodlust', 'crushing']);
-  for (const id of ['bloodlust', 'crushing']) {
+  assert.deepEqual(signatures, ['bloodlust', 'crushing', 'titanCleave']);
+  for (const id of ['bloodlust', 'crushing', 'titanCleave']) {
     assert.equal(pool.find((x) => x.id === id).once, true);
   }
   const blood = pool.find((u) => u.id === 'bloodlust');
@@ -63,13 +90,39 @@ test('пул улучшений мечника: 4 общих + дальност�
   assert.match(blood.title, /Жажда крови/);
 });
 
+test('пул улучшений остальных четырёх классов: по 8 общих и 3 сигнатурных', () => {
+  const expected = {
+    mage: ['twinBolt', 'arcaneOverload', 'novaBurst'],
+    guardian: ['bulwark', 'shieldBash', 'fortress'],
+    assassin: ['deadlyPrecision', 'shadowDance', 'executioner'],
+    support: ['radiantAura', 'sanctuary', 'holyNova'],
+  };
+  for (const [classId, signatures] of Object.entries(expected)) {
+    const pool = createUpgradePool(new Player(classId, 500, 600));
+    assert.equal(pool.length, 11, `${classId}: размер пула`);
+    assert.deepEqual(
+      pool.filter((u) => u.signature).map((u) => u.id),
+      signatures,
+      `${classId}: сигнатуры`
+    );
+    for (const u of pool) {
+      assert.ok(u.title.length > 0 && u.desc.length > 0 && u.icon.length > 0);
+      assert.equal(typeof u.apply, 'function');
+    }
+  }
+});
+
 test('названия и описания общих улучшений различаются по классам', () => {
   const a = createUpgradePool(new Player('archer', 500, 600));
   const s = createUpgradePool(new Player('swordsman', 500, 600));
-  for (const id of ['damage', 'speed', 'vitality', 'attackSpeed', 'range']) {
+  for (const id of ['damage', 'speed', 'vitality', 'attackSpeed', 'range', 'armor', 'regen', 'healing']) {
     const ua = a.find((u) => u.id === id);
     const us = s.find((u) => u.id === id);
     assert.notEqual(ua.title, us.title, `название ${id} должно отличаться у классов`);
+  }
+  for (const id of ['damage', 'speed', 'vitality', 'attackSpeed', 'range']) {
+    const ua = a.find((u) => u.id === id);
+    const us = s.find((u) => u.id === id);
     assert.notEqual(ua.desc, us.desc, `описание ${id} должно отличаться у классов`);
   }
 });
@@ -117,9 +170,9 @@ test('уникальные и классовые улучшения: дальн�
   close(p.range, 124 * 1.15);
   close(p.arc, ((130 * 1.12) * Math.PI) / 180);
 
-  // Сектор мечника ограничен 200°
+  // Сектор мечника ограничен 210°
   for (let i = 0; i < 20; i++) take(p, 'range');
-  close(p.arc, (200 * Math.PI) / 180, 1e-9);
+  close(p.arc, (210 * Math.PI) / 180, 1e-9);
 });
 
 test('уникальные улучшения лучника: Пробивная стрела и Двойной залп', () => {
@@ -154,9 +207,16 @@ test('уникальные улучшения мечника: Жажда кро�
   assert.equal(p.upgradeStacks.crushing, 1);
 });
 
-test('rollUpgradeChoices: на первом этапе уникальные улучшения предлагаются всегда', () => {
-  for (const classId of ['archer', 'swordsman']) {
-    const expected = classId === 'archer' ? ['pierce', 'doubleShot'] : ['bloodlust', 'crushing'];
+test('rollUpgradeChoices: на первом этапе сигнатурные улучшения предлагаются всегда', () => {
+  const expected = {
+    archer: ['pierce', 'doubleShot', 'stormVolley'],
+    swordsman: ['bloodlust', 'crushing', 'titanCleave'],
+    mage: ['twinBolt', 'arcaneOverload', 'novaBurst'],
+    guardian: ['bulwark', 'shieldBash', 'fortress'],
+    assassin: ['deadlyPrecision', 'shadowDance', 'executioner'],
+    support: ['radiantAura', 'sanctuary', 'holyNova'],
+  };
+  for (const [classId, sigs] of Object.entries(expected)) {
     // Разные ГПСЧ, включая крайние значения.
     const rngs = [Math.random, () => 0, () => 0.999, () => 0.5];
     for (const rng of rngs) {
@@ -166,10 +226,7 @@ test('rollUpgradeChoices: на первом этапе уникальные ул
         assert.equal(choices.length, 3);
         const ids = choices.map((u) => u.id);
         assert.equal(new Set(ids).size, 3, 'варианты не должны повторяться');
-        for (const sig of expected) assert.ok(ids.includes(sig), `${classId}: нет ${sig} в ${ids}`);
-        const others = ids.filter((id) => !expected.includes(id));
-        assert.equal(others.length, 1);
-        assert.ok(!['pierce', 'doubleShot', 'bloodlust', 'crushing'].includes(others[0]));
+        for (const sig of sigs) assert.ok(ids.includes(sig), `${classId}: нет ${sig} в ${ids}`);
       }
     }
   }
@@ -225,16 +282,69 @@ test('rollUpgradeChoices: если взяты оба уникальных, вы�
 test('rollUpgradeChoices: count меньше/больше доступного', () => {
   const p = new Player('archer', 500, 600);
   assert.equal(rollUpgradeChoices(p, 1).length, 1);
-  assert.equal(rollUpgradeChoices(p, 10).length, 7);
+  assert.equal(rollUpgradeChoices(p, 20).length, 11);
   take(p, 'pierce');
   take(p, 'doubleShot');
-  assert.equal(rollUpgradeChoices(p, 10).length, 5);
+  assert.equal(rollUpgradeChoices(p, 20).length, 9);
 });
 
 test('applyUpgrade: защита от некорректного улучшения', () => {
   const p = new Player('archer', 500, 600);
   assert.throws(() => applyUpgrade(p, null), /Invalid upgrade/);
   assert.throws(() => applyUpgrade(p, { id: 'x' }), /Invalid upgrade/);
+});
+
+test('applyUpgrade: null/undefined/битые и неизвестные id не меняют состояние игрока', () => {
+  const p = new Player('archer', 500, 600);
+  p.damage = 24;
+  p.maxHp = 120;
+  p.hp = 100;
+  p.upgradeStacks = {};
+  p.taken = [];
+  const before = JSON.stringify({
+    damage: p.damage,
+    maxHp: p.maxHp,
+    hp: p.hp,
+    upgradeStacks: p.upgradeStacks,
+    taken: p.taken,
+  });
+
+  const bad = [
+    null,
+    undefined,
+    0,
+    'damage',
+    {},
+    { id: '', apply() {} },
+    { apply() {} },
+    { id: 123, apply() {} },
+    { id: 'unknown-upgrade', apply() {} },
+    { id: '__proto__', apply() {} },
+    { id: 'x', apply() {} },
+    { id: 'bloodlust', apply() {} }, // сигнатура чужого класса (мечник)
+  ];
+  for (const u of bad) {
+    assert.throws(() => applyUpgrade(p, u), /Invalid upgrade/, `должно отклоняться: ${String(u?.id)}`);
+    assert.equal(
+      JSON.stringify({
+        damage: p.damage,
+        maxHp: p.maxHp,
+        hp: p.hp,
+        upgradeStacks: p.upgradeStacks,
+        taken: p.taken,
+      }),
+      before,
+      `состояние не должно меняться после ${String(u?.id)}`
+    );
+  }
+  assert.equal(p.damage, 24);
+  assert.equal(p.hp, 100);
+
+  // После отклонённых значений корректное улучшение применяется как обычно.
+  const up = createUpgradePool(p).find((u) => u.id === 'damage');
+  applyUpgrade(p, up);
+  close(p.damage, 24 * 1.2);
+  assert.deepEqual(p.taken, ['damage']);
 });
 
 test('getUpgradeSummary: подписи и количество стаков', () => {
@@ -259,4 +369,192 @@ test('Player.applyUpgrade: улучшение применяется через 
   assert.equal(p.maxHp, 146);
   assert.equal(p.hp, 146, 'лечение на 26 поднимает здоровье до нового максимума');
   assert.deepEqual(game.appliedUpgrades, ['vitality']);
+});
+
+test('маг: сигнатурные улучшения — сгустки, перегрузка взрыва и нова', () => {
+  const p = new Player('mage', 500, 600);
+  assert.equal(p.projectiles, 1);
+  assert.equal(p.splash, 76);
+  assert.equal(p.damage, 34);
+  assert.equal(p.projectileSpeed, 720);
+
+  take(p, 'twinBolt');
+  assert.equal(p.projectiles, 2);
+  assert.equal(p.upgradeStacks.twinBolt, 1);
+
+  take(p, 'arcaneOverload');
+  close(p.splash, 76 * 1.45);
+  close(p.damage, 34 * 1.1);
+
+  take(p, 'novaBurst');
+  assert.equal(p.projectiles, 3);
+  close(p.projectileSpeed, 720 * 1.2);
+  close(p.splash, 76 * 1.45 * 1.25);
+
+  // Взрыв не опускается ниже 40 и не превышает потолок.
+  const up = createUpgradePool(p).find((u) => u.id === 'arcaneOverload');
+  p.splash = 0;
+  up.apply(p);
+  assert.equal(p.splash, 40);
+  p.splash = STAT_CAPS.splash;
+  up.apply(p);
+  assert.equal(p.splash, STAT_CAPS.splash);
+
+  // Дальность мага: +18% дальности, +8% скорости снарядов и +8% взрыва.
+  const m = new Player('mage', 500, 600);
+  take(m, 'range');
+  close(m.range, 560 * 1.18);
+  close(m.projectileSpeed, 720 * 1.08);
+  close(m.splash, 76 * 1.08);
+});
+
+test('защитник: сигнатурные улучшения — щит, таран и крепость', () => {
+  const p = new Player('guardian', 500, 600);
+  assert.equal(p.maxHp, 220);
+  assert.equal(p.hp, 220);
+  close(p.damageReduction, 0.12);
+  assert.equal(p.shield, 0);
+
+  take(p, 'bulwark');
+  close(p.damageReduction, 0.22);
+  assert.equal(p.shield, 35);
+  assert.equal(p.upgradeStacks.bulwark, 1);
+
+  take(p, 'shieldBash');
+  assert.equal(p.stunOnHit, 0.55);
+  close(p.knockbackMul, 1.4);
+  assert.equal(p.hasShockwave, true);
+
+  take(p, 'fortress');
+  close(p.maxHp, 220 * 1.15);
+  close(p.hp, 220 * 1.15, 1e-9);
+  assert.equal(p.shield, 75);
+  close(p.thorns, 0.2);
+
+  // Дальность защитника: радиус +15%, сектор +12%, с потолками.
+  const g = new Player('guardian', 500, 600);
+  take(g, 'range');
+  close(g.range, 140 * 1.15);
+  close(g.arc, (150 * 1.12 * Math.PI) / 180);
+  for (let i = 0; i < 60; i++) take(g, 'range');
+  close(g.range, STAT_CAPS.guardianRange);
+  close(g.arc, STAT_CAPS.arc);
+});
+
+test('убийца: сигнатурные улучшения — криты, танец теней и палач', () => {
+  const p = new Player('assassin', 500, 600);
+  assert.equal(p.critChance, 0.22);
+  assert.equal(p.critMul, 2);
+  assert.equal(p.lifesteal, 1);
+  assert.equal(p.speed, 292);
+  assert.equal(p.attackSpeed, 2.5);
+
+  take(p, 'deadlyPrecision');
+  close(p.critChance, 0.38);
+  close(p.critMul, 2.5);
+
+  take(p, 'shadowDance');
+  close(p.speed, 292 * 1.12);
+  close(p.attackSpeed, 2.5 * 1.1);
+  assert.equal(p.lifesteal, 3);
+
+  take(p, 'executioner');
+  close(p.critChance, 0.53);
+  close(p.critMul, 2.9);
+  assert.equal(p.lifesteal, 6);
+
+  // Дальность убийцы: радиус +15%, сектор +12%, с потолками.
+  const a = new Player('assassin', 500, 600);
+  take(a, 'range');
+  close(a.range, 108 * 1.15);
+  close(a.arc, (92 * 1.12 * Math.PI) / 180);
+  for (let i = 0; i < 60; i++) take(a, 'range');
+  close(a.range, STAT_CAPS.assassinRange);
+  close(a.arc, STAT_CAPS.arc);
+});
+
+test('жрица: сигнатурные улучшения — аура, святилище, нова и радиус волны', () => {
+  const p = new Player('support', 500, 600);
+  assert.equal(p.pulse, 190);
+  assert.equal(p.range, 190);
+  assert.equal(p.regen, 0.4);
+  close(p.healingPower, 1.2);
+  assert.equal(p.shield, 0);
+
+  take(p, 'radiantAura');
+  close(p.pulse, 190 * 1.15);
+  close(p.range, 190 * 1.15);
+  close(p.healingPower, 1.2 * 1.15);
+
+  take(p, 'sanctuary');
+  assert.equal(p.shield, 30);
+  close(p.regen, 1.9);
+
+  take(p, 'holyNova');
+  close(p.pulse, 190 * 1.15 * 1.2);
+  close(p.range, p.pulse);
+  assert.equal(p.stunOnHit, 0.35);
+  close(p.healingPower, 1.2 * 1.15 + 0.2);
+
+  // Общее улучшение дальности у жрицы растит радиус волны (pulse) до потолка.
+  const s = new Player('support', 500, 600);
+  take(s, 'range');
+  close(s.pulse, 190 * 1.15);
+  close(s.range, s.pulse);
+  for (let i = 0; i < 60; i++) take(s, 'range');
+  close(s.pulse, STAT_CAPS.supportRange);
+  close(s.range, STAT_CAPS.supportRange);
+});
+
+test('потолки характеристик: сотни повторных улучшений не дают NaN/Infinity', () => {
+  for (const classId of ['archer', 'swordsman', 'mage', 'guardian', 'assassin', 'support']) {
+    const p = new Player(classId, 500, 600);
+    const repeatable = ['damage', 'speed', 'vitality', 'attackSpeed', 'armor', 'regen', 'healing', 'range'];
+    // Берём пул один раз: apply-функции не зависят от замыкания на старые статы.
+    const pool = createUpgradePool(p);
+    for (let i = 0; i < 2500; i++) {
+      for (const id of repeatable) applyUpgrade(p, pool.find((u) => u.id === id));
+    }
+    for (const [key, value] of Object.entries({
+      maxHp: p.maxHp,
+      hp: p.hp,
+      speed: p.speed,
+      damage: p.damage,
+      attackSpeed: p.attackSpeed,
+      range: p.range,
+      arc: p.arc,
+      damageReduction: p.damageReduction,
+      regen: p.regen,
+      healingPower: p.healingPower,
+      shield: p.shield,
+    })) {
+      assert.ok(Number.isFinite(value), `${classId}.${key} должно быть конечным: ${value}`);
+      assert.ok(value >= 0, `${classId}.${key} не может быть отрицательным: ${value}`);
+    }
+    assert.equal(p.damage, STAT_CAPS.damage);
+    assert.equal(p.speed, STAT_CAPS.speed);
+    assert.equal(p.maxHp, STAT_CAPS.maxHp);
+    assert.equal(p.hp, STAT_CAPS.maxHp);
+    assert.equal(p.attackSpeed, STAT_CAPS.attackSpeed);
+    assert.equal(p.damageReduction, STAT_CAPS.damageReduction);
+    assert.equal(p.regen, STAT_CAPS.regen);
+    assert.equal(p.healingPower, STAT_CAPS.healingPower);
+    assert.ok(p.arc <= STAT_CAPS.arc + 1e-9);
+    const rangeCap = {
+      archer: STAT_CAPS.archerRange,
+      swordsman: STAT_CAPS.swordsmanRange,
+      mage: STAT_CAPS.mageRange,
+      guardian: STAT_CAPS.guardianRange,
+      assassin: STAT_CAPS.assassinRange,
+      support: STAT_CAPS.supportRange,
+    }[classId];
+    assert.ok(p.range <= rangeCap + 1e-9, `${classId}: range ${p.range} > ${rangeCap}`);
+    assert.ok(p.range >= rangeCap - 1e-9, `${classId}: range не дошёл до потолка ${p.range}`);
+    if (classId === 'mage') {
+      assert.ok(Number.isFinite(p.projectileSpeed) && p.projectileSpeed <= STAT_CAPS.projectileSpeed);
+      assert.ok(Number.isFinite(p.splash) && p.splash <= STAT_CAPS.splash);
+    }
+    // Скопившиеся стаки учитываются, сводка не падает.
+    assert.ok(getUpgradeSummary(p).length >= 8);
+  }
 });

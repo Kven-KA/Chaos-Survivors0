@@ -1,7 +1,7 @@
 // Game — центральный оркестратор: состояния (меню, выбор класса, игра,
 // пауза, улучшение, победа, поражение), камера, поток волн, орбы опыта.
 
-import { GAME, WORLD, BOUNDS } from './config.js';
+import { GAME, WORLD, BOUNDS, MAGE_SPECS } from './config.js';
 import { clamp, rand, formatTime } from '../core/utils.js';
 import { Input } from '../core/input.js';
 import { AudioSystem } from '../core/audio.js';
@@ -9,8 +9,9 @@ import { Player } from '../entities/player.js';
 import { Enemy } from '../entities/enemy.js';
 import { Boss } from '../entities/boss.js';
 import { resetEnemyIds } from '../entities/enemyBase.js';
-import { CLASSES } from '../entities/classes.js';
+import { CLASSES, normalizeMode } from '../entities/classes.js';
 import { CombatSystem } from './combat.js';
+import { ChaosManager } from './chaos.js';
 import { WaveManager, WAVES, getWaveBannerTitles, FINAL_WAVE } from './waves.js';
 import { rollUpgradeChoices, getUpgradeSummary } from './upgrades.js';
 import {
@@ -19,10 +20,14 @@ import {
   loadEndlessRecords,
   saveEndlessRecords,
   updateEndlessRecords,
+  loadChaosRecords,
+  saveChaosRecords,
+  updateChaosRecords,
 } from './records.js';
 import { Effects } from '../render/effects.js';
 import { Renderer } from '../render/renderer.js';
 import { UI } from '../ui/ui.js';
+import { NetworkClient } from '../net/socketClient.js';
 
 export class Game {
   constructor(canvas) {
@@ -33,6 +38,19 @@ export class Game {
     this.effects = new Effects();
     this.combat = new CombatSystem(this);
     this.waves = new WaveManager(this);
+    this.chaos = new ChaosManager();
+    this.chaosProvider = async (context) => {
+      if (typeof fetch !== 'function') throw new Error('fetch unavailable');
+      const res = await fetch('/api/chaos/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(context || {}),
+      });
+      if (!res.ok) throw new Error(`Chaos AI HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || data.ok !== true || !data.event) throw new Error('Chaos AI bad response');
+      return data.event;
+    };
 
     this.camera = {
       x: WORLD.w / 2,
@@ -52,10 +70,17 @@ export class Game {
     this.state = 'menu';
     this.mode = 'classic';
     this.classId = 'archer';
+    this.mageSpec = null;
     this.player = null;
     this.enemies = [];
     this.orbs = [];
     this.boss = null;
+    this.allies = [];
+    this.coopMul = 1;
+    this.coopDmgMul = 1;
+    this.net = null;
+    this.isNetGuest = false;
+    this._netTick = 0;
 
     this.time = 0;
     this.menuTime = 0;
@@ -80,16 +105,24 @@ export class Game {
 
     this.records = loadClassicRecords();
     this.endlessRecords = loadEndlessRecords();
+    this.chaosRecords = loadChaosRecords();
+    this.chaosEventsSurvived = 0;
 
     this.renderer = new Renderer(this, canvas);
     this.ui = new UI(this);
     this.input.attach(canvas);
 
+    this.netClient = new NetworkClient();
+    this._bindNetwork();
+    this.ui.netClient = this.netClient;
+    this.ui.bindNetwork();
+
     this.input.reset();
     this.ui.showScreen('menu');
     this.ui.setHudVisible(false);
     this.ui.updateSoundButtons(this.audio.enabled);
-    this.ui.updateMenuRecords(this.records, this.endlessRecords);
+    this.ui.updateVolumeControls(this.audio.getVolume());
+    this.ui.updateMenuRecords(this.records, this.endlessRecords, this.chaosRecords);
     this.ui.updateModeSelection(this.mode);
 
     // Автопауза при сворачивании вкладки
@@ -121,11 +154,14 @@ export class Game {
   tick(dt) {
     switch (this.state) {
       case 'playing':
-        this.update(dt);
+        if (this.isNetGuest) this.updateNetworkGuest(dt);
+        else this.update(dt);
         break;
 
       case 'menu':
       case 'classSelect':
+      case 'mageSpec':
+      case 'lobby':
         this.menuTime += dt;
         this.spawnAmbient(dt);
         this.effects.update(dt);
@@ -142,7 +178,13 @@ export class Game {
           if (this.defeatTimer <= 0) {
             this.defeatShown = true;
             this.audio.play('defeat');
-            this.ui.showDefeat(this.getRunStats());
+            const stats = this.getRunStats();
+            if (this.net) {
+              this.net.sendResult?.('defeat', stats);
+              this.ui.showNetworkResult('defeat', stats);
+            } else {
+              this.ui.showDefeat(stats);
+            }
           }
         }
         break;
@@ -164,12 +206,16 @@ export class Game {
     this.effects.reset();
     this.combat.reset();
     this.waves.reset();
+    if (this.chaos) this.chaos.reset();
     resetEnemyIds();
 
     this.enemies = [];
     this.orbs = [];
     this.boss = null;
     this.player = null;
+    this.allies = [];
+    this.coopMul = 1;
+    this.coopDmgMul = 1;
 
     this.time = 0;
     this.kills = 0;
@@ -189,20 +235,39 @@ export class Game {
     this.defeatTimer = 0;
     this.defeatShown = false;
     this.ambientTimer = 0;
+    this.chaosEventsSurvived = 0;
+    this.mageSpec = null;
   }
 
   setMode(mode) {
-    this.mode = mode === 'endless' ? 'endless' : 'classic';
+    this.mode = normalizeMode(mode);
     if (this.ui) this.ui.updateModeSelection(this.mode);
   }
 
-  startRun(classId, mode = this.mode) {
+  startRun(classId, mode = this.mode, opts = {}) {
     if (!CLASSES[classId]) classId = 'archer';
-    this.mode = mode === 'endless' ? 'endless' : 'classic';
+    const normalizedMode = normalizeMode(mode);
+    const chosenElement = opts && MAGE_SPECS.includes(opts.element) ? opts.element : null;
+    // Маг перед стартом забега выбирает стихию на отдельном экране
+    // (в сетевой игре используется безопасная стихия по умолчанию — огонь).
+    if (classId === 'mage' && !(opts && opts.skipSpec)) {
+      this.openMageSpec(classId, normalizedMode);
+      return;
+    }
+    this.mode = normalizedMode;
+    this.disconnectNetwork?.();
+    this.isNetGuest = false;
+    this.net = null;
     this.resetRun();
     this.classId = classId;
 
     this.player = new Player(classId, WORLD.w / 2, WORLD.h / 2, this.mode);
+    if (classId === 'mage') {
+      this.mageSpec = chosenElement || this.mageSpec || 'fire';
+      this.player.setMageElement(this.mageSpec);
+    } else {
+      this.mageSpec = null;
+    }
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
 
@@ -216,23 +281,88 @@ export class Game {
     this.ui.setHudVisible(true);
     this.ui.hidePause();
     this.ui.hideUpgrade();
+    this.ui.hideNetworkResult?.();
     this.ui.updateClassTheme(classId);
+    if (this.mode === 'chaos' && this.chaosProvider) {
+      this.chaos.setProvider((ctx) => this.chaosProvider(ctx, this));
+    }
 
     this.startWave(1);
   }
 
+  // Экран выбора стихии мага (Fire / Electric / Earth).
+  openMageSpec(classId = 'mage', mode = this.mode) {
+    if (!CLASSES[classId]) classId = 'archer';
+    this.mode = normalizeMode(mode);
+    this.disconnectNetwork?.();
+    this.isNetGuest = false;
+    this.net = null;
+    this.resetRun();
+    this.classId = classId;
+    this.state = 'mageSpec';
+    this.audio.unlock();
+    this.audio.play('click');
+    this.input.reset();
+    this.ui.clearBanner();
+    this.ui.hidePause?.();
+    this.ui.hideUpgrade?.();
+    this.ui.hideNetworkResult?.();
+    this.ui.setHudVisible(false);
+    this.ui.showScreen('mageSpec');
+  }
+
+  chooseMageElement(element) {
+    if (this.state !== 'mageSpec') return false;
+    if (!MAGE_SPECS.includes(element)) return false;
+    this.mageSpec = element;
+    this.audio.unlock();
+    this.audio.play('select');
+    this.startRun('mage', this.mode, { skipSpec: true, element });
+    return true;
+  }
+
   toMenu() {
     if (this.mode === 'endless' && this.player) this.recordEndlessRun();
+    this.disconnectNetwork?.();
+    this.isNetGuest = false;
+    this.net = null;
     this.input.reset();
     this.audio.play('click');
     this.resetRun();
     this.state = 'menu';
+    this.player = null;
     this.ui.hidePause();
     this.ui.hideUpgrade();
     this.ui.clearBanner();
+    this.ui.hideNetworkResult?.();
     this.ui.setHudVisible(false);
     this.ui.showScreen('menu');
-    this.ui.updateMenuRecords(this.records, this.endlessRecords);
+    this.ui.updateMenuRecords(this.records, this.endlessRecords, this.chaosRecords);
+  }
+
+  openLobby() {
+    this.audio.unlock();
+    this.input.reset();
+    this.state = 'lobby';
+    this.net = null;
+    this.isNetGuest = false;
+    this.ui.clearBanner();
+    this.ui.setHudVisible(false);
+    this.ui.showScreen('lobby');
+    this.ui.renderLobby(this.netClient?.room || null);
+  }
+
+  returnToLobby() {
+    this.net = null;
+    this.isNetGuest = false;
+    this.input.reset();
+    this.resetRun();
+    this.state = 'lobby';
+    this.ui.hideNetworkResult();
+    this.ui.setHudVisible(false);
+    this.ui.clearBanner();
+    this.ui.showScreen('lobby');
+    this.ui.renderLobby(this.netClient?.room || null);
   }
 
   openClassSelect() {
@@ -275,6 +405,12 @@ export class Game {
     return on;
   }
 
+  setVolume(value) {
+    const vol = this.audio.setVolume(value);
+    this.ui.updateVolumeControls(vol);
+    return vol;
+  }
+
   handleHotkey(e) {
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (this.state === 'playing') this.togglePause(true);
@@ -289,6 +425,11 @@ export class Game {
       if (e.code === 'Digit1' || e.code === 'Numpad1') this.chooseUpgrade(0);
       else if (e.code === 'Digit2' || e.code === 'Numpad2') this.chooseUpgrade(1);
       else if (e.code === 'Digit3' || e.code === 'Numpad3') this.chooseUpgrade(2);
+    }
+    if (this.state === 'mageSpec') {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') this.chooseMageElement('fire');
+      else if (e.code === 'Digit2' || e.code === 'Numpad2') this.chooseMageElement('electric');
+      else if (e.code === 'Digit3' || e.code === 'Numpad3') this.chooseMageElement('earth');
     }
   }
 
@@ -492,7 +633,24 @@ export class Game {
     stats.bestTime = rec.bestTime;
     stats.victories = rec.victories;
 
-    this.ui.showVictory(stats);
+    if (this.net) {
+      this.net.sendResult?.('victory', stats);
+      this.ui.showNetworkResult('victory', stats);
+    } else {
+      this.ui.showVictory(stats);
+    }
+  }
+
+  onChaosEvent(event, phase) {
+    if (phase !== 'end' || !event) return;
+    this.chaosEventsSurvived += 1;
+    const next = updateChaosRecords(this.chaosRecords, {
+      eventsSurvived: this.chaosEventsSurvived,
+      wave: this.wave,
+    });
+    this.chaosRecords = next;
+    saveChaosRecords(next);
+    this.ui?.updateMenuRecords?.(this.records, this.endlessRecords, this.chaosRecords);
   }
 
   onPlayerDeath() {
@@ -551,6 +709,8 @@ export class Game {
       damageDealt: Math.round(this.damageDealt),
       damageTaken: Math.round(this.damageTaken),
       mode: this.mode,
+      chaosEventsSurvived: this.chaosEventsSurvived,
+      chaosRecords: this.chaosRecords ? { ...this.chaosRecords } : null,
       endlessRecords: this.endlessRecords ? { ...this.endlessRecords } : null,
     };
   }
@@ -571,6 +731,92 @@ export class Game {
     saveEndlessRecords(this.endlessRecords);
   }
 
+  // ============================================================ ИГРОКИ / ЦЕЛИ
+  getPlayers() {
+    const list = [];
+    if (this.player && !this.player.dead) list.push(this.player);
+    if (Array.isArray(this.allies)) {
+      for (const a of this.allies) if (a && !a.dead) list.push(a);
+    }
+    return list;
+  }
+
+  getTarget(source) {
+    const list = this.getPlayers();
+    if (!list.length) return this.player;
+    if (!source || !Number.isFinite(source.x)) return list[0];
+    let best = this.player || list[0];
+    let bestD = Infinity;
+    for (const p of list) {
+      const d = (p.x - source.x) ** 2 + (p.y - source.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- модификаторы Chaos
+  damageMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('playerDamageMul', 1) : 1;
+  }
+
+  playerSpeedMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('playerSpeedMul', 1) : 1;
+  }
+
+  playerAttackSpeedMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('playerAttackSpeedMul', 1) : 1;
+  }
+
+  enemySpeedMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('enemySpeedMul', 1) : 1;
+  }
+
+  enemyDamageMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('enemyDamageMul', 1) : 1;
+  }
+
+  spawnIntervalMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('spawnIntervalMul', 1) : 1;
+  }
+
+  xpMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('xpMul', 1) : 1;
+  }
+
+  enemyHpMultiplier() {
+    return this.mode === 'chaos' && this.chaos ? this.chaos.activeModifier('enemyHpMul', 1) : 1;
+  }
+
+  onAllyDeath(ally) {
+    if (!ally || ally.dead !== true) return;
+    ally.respawnTimer = 6;
+    this.effects.text(ally.x, ally.y - 34, 'Союзник пал', { color: '#fca5a5', size: 16, life: 1.1 });
+  }
+
+  updateAllies(dt) {
+    if (!Array.isArray(this.allies) || !this.allies.length) return;
+    for (const a of this.allies) {
+      if (!a) continue;
+      if (a.dead) {
+        a.respawnTimer = (a.respawnTimer || 0) - dt;
+        if (a.respawnTimer <= 0 && this.player && !this.player.dead) {
+          a.dead = false;
+          a.hp = Math.max(1, Math.round(a.maxHp * 0.5));
+          a.x = clamp(this.player.x + rand(-40, 40), BOUNDS.minX + a.radius, BOUNDS.maxX - a.radius);
+          a.y = clamp(this.player.y + rand(-40, 40), BOUNDS.minY + a.radius, BOUNDS.maxY - a.radius);
+          a.iframes = 2;
+          this.effects.ring(a.x, a.y, { startRadius: 12, endRadius: 110, life: 0.6, width: 6, color: '110, 231, 183' });
+          this.effects.text(a.x, a.y - 36, 'Возвращение!', { color: '#86efac', size: 16, life: 1 });
+        }
+        continue;
+      }
+      a.update(dt, this);
+    }
+  }
+
   // ============================================================ ОСНОВНОЕ ОБНОВЛЕНИЕ
   update(dt) {
     this.time += dt;
@@ -579,14 +825,39 @@ export class Game {
     this.player.update(dt, this);
     if (this.state !== 'playing') return;
 
+    // Союзники (кооператив)
+    this.updateAllies(dt);
+    if (this.state !== 'playing') return;
+
+    // Chaos Mode: события-модификаторы и метеоритные удары
+    if (this.mode === 'chaos' && this.chaos) {
+      this.chaos.update(dt, this);
+      if (this.state !== 'playing') return;
+    }
+
     // Волны и появление врагов
     this.waves.update(dt, this);
 
     // Враги и боссы
     const enemies = this.enemies;
+    const chaosSpeed = this.enemySpeedMultiplier();
+    const chaosDmg = this.enemyDamageMultiplier();
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
-      if (!e.dead) e.update(dt, this);
+      if (e.dead) continue;
+      // Модификаторы Chaos применяются и к уже живущим врагам, и снимаются
+      // автоматически при завершении события (базовые значения сохранены).
+      if (e._baseSpeed === undefined) e._baseSpeed = e.speed;
+      if (e._baseDamage === undefined) {
+        e._baseDamage = e.damage;
+        if (Number.isFinite(e.touchDamage)) e._baseTouch = e.touchDamage;
+        if (e.isBoss) e._baseDmgMul = e.dmgMul || 1;
+      }
+      e.speed = e._baseSpeed * chaosSpeed;
+      e.damage = e._baseDamage * chaosDmg;
+      if (e.isBoss && Number.isFinite(e._baseTouch)) e.touchDamage = e._baseTouch * chaosDmg;
+      if (e.isBoss) e.dmgMul = (e._baseDmgMul || 1) * chaosDmg;
+      e.update(dt, this);
     }
     if (this.state !== 'playing') return;
 
@@ -597,13 +868,16 @@ export class Game {
     // Орбы опыта
     this.updateOrbs(dt);
 
-    // Мягкое расталкивание игрока с врагами
+    // Мягкое расталкивание игроков с врагами
     this.resolvePlayerOverlap();
 
     // Чистим мёртвых
     if (this.enemies.some((e) => e.dead)) {
       this.enemies = this.enemies.filter((e) => !e.dead);
     }
+
+    // Сетевые снимки (хост -> сервер -> гости)
+    if (this.net) this.networkHostTick(dt);
 
     // Атмосферные частицы
     this.spawnAmbient(dt);
@@ -620,7 +894,7 @@ export class Game {
     cam.cssW = cssW;
     cam.cssH = cssH;
 
-    const inMenu = this.state === 'menu' || this.state === 'classSelect' || !this.player;
+    const inMenu = this.state === 'menu' || this.state === 'classSelect' || this.state === 'mageSpec' || !this.player;
     if (inMenu) {
       // В меню показываем всю арену целиком.
       cam.x = WORLD.w / 2;
@@ -685,30 +959,42 @@ export class Game {
   spawnEnemy(kind, def) {
     const pos = this.findSpawnPoint(kind === 'flyer' ? 430 : 470, 100);
     const facing = Math.atan2(this.player.y - pos.y, this.player.x - pos.x);
+    const hpChaos = Math.max(0.4, Math.min(2, this.enemyHpMultiplier()));
+    const xpChaos = Math.max(0.4, Math.min(2.5, this.xpMultiplier()));
     const enemy = new Enemy(kind, {
       x: pos.x,
       y: pos.y,
       facing,
       wave: this.wave,
-      hpMul: def.hpMul,
-      dmgMul: def.dmgMul,
+      hpMul: def.hpMul * hpChaos * (this.coopMul || 1),
+      dmgMul: def.dmgMul * (this.coopDmgMul || 1),
       speedMul: def.speedMul,
-      xpMul: def.xpMul ?? 1,
+      xpMul: (def.xpMul ?? 1) * xpChaos,
     });
+    enemy.coopHp = this.coopMul || 1;
     this.enemies.push(enemy);
 
+    const palette = {
+      flyer: { ring: '190, 110, 255', colors: ['#c084fc', '#7c3aed', '#f0abfc'] },
+      runner: { ring: '244, 114, 182', colors: ['#f472b6', '#be185d', '#fbcfe8'] },
+      brute: { ring: '249, 115, 22', colors: ['#fb923c', '#9a3412', '#fed7aa'] },
+      caster: { ring: '56, 189, 248', colors: ['#38bdf8', '#1d4ed8', '#bae6fd'] },
+      support: { ring: '250, 204, 21', colors: ['#facc15', '#a16207', '#fef9c3'] },
+      elite: { ring: '239, 68, 68', colors: ['#ef4444', '#7f1d1d', '#fecaca', '#fbbf24'] },
+      ground: { ring: '140, 200, 120', colors: ['#7f9a6a', '#3f5238', '#b7c9a0'] },
+    }[kind] || { ring: '140, 200, 120', colors: ['#7f9a6a', '#3f5238', '#b7c9a0'] };
     const flyer = kind === 'flyer';
     this.effects.ring(pos.x, pos.y - (flyer ? 20 : 0), {
       startRadius: 6,
-      endRadius: 44,
+      endRadius: kind === 'elite' ? 64 : 44,
       life: 0.38,
       width: 3,
-      color: flyer ? '190, 110, 255' : '140, 200, 120',
+      color: palette.ring,
     });
     this.effects.burst(pos.x, pos.y, {
-      count: 7,
-      colors: flyer ? ['#c084fc', '#7c3aed', '#f0abfc'] : ['#7f9a6a', '#3f5238', '#b7c9a0'],
-      speed: [30, 130],
+      count: kind === 'elite' ? 14 : 7,
+      colors: palette.colors,
+      speed: [30, kind === 'elite' ? 190 : 130],
       life: [0.3, 0.55],
       size: [2, 4.5],
       type: 'ember',
@@ -719,13 +1005,15 @@ export class Game {
   spawnBoss(bossId, def) {
     const pos = this.findSpawnPoint(360, 160);
     const facing = Math.atan2(this.player.y - pos.y, this.player.x - pos.x);
+    const hpChaos = Math.max(0.4, Math.min(2, this.enemyHpMultiplier()));
+    const xpChaos = Math.max(0.4, Math.min(2.5, this.xpMultiplier()));
     const boss = new Boss(bossId, {
       x: pos.x,
       y: pos.y,
       facing,
       dmgMul: def.dmgMul,
-      hpMul: def.bossHpMul ?? 1,
-      xpMul: def.xpMul ?? 1,
+      hpMul: (def.bossHpMul ?? 1) * hpChaos * (this.coopMul || 1),
+      xpMul: (def.xpMul ?? 1) * xpChaos,
       wave: this.wave,
     });
     this.enemies.push(boss);
@@ -769,6 +1057,7 @@ export class Game {
   spawnBossAdd(type, x, y) {
     const def = this.waves.def || WAVES[this.wave - 1] || WAVES[WAVES.length - 1];
     const facing = Math.atan2(this.player.y - y, this.player.x - x);
+    const xpChaos = Math.max(0.4, Math.min(2.5, this.xpMultiplier()));
     const enemy = new Enemy(type, {
       x,
       y,
@@ -777,7 +1066,7 @@ export class Game {
       hpMul: def.hpMul * 0.72,
       dmgMul: def.dmgMul,
       speedMul: def.speedMul,
-      xpMul: def.xpMul ?? 1,
+      xpMul: (def.xpMul ?? 1) * 0.5 * xpChaos,
     });
     enemy.isSummoned = true;
     this.enemies.push(enemy);
@@ -795,10 +1084,12 @@ export class Game {
     }
 
     if (isBoss) {
-      const rgb = enemy.bossId === 'chaoslord' ? '196, 104, 255' : '255, 96, 56';
+      const isChaos = enemy.bossId === 'chaoslord';
+      const isWeaver = enemy.bossId === 'weaver';
+      const rgb = isChaos ? '196, 104, 255' : isWeaver ? '168, 85, 247' : '255, 96, 56';
       this.audio.play('bossDeath');
       this.effects.shake(22);
-      this.effects.flash(enemy.bossId === 'chaoslord' ? '180, 80, 255' : '255, 90, 50', 0.35, 2.4);
+      this.effects.flash(isChaos ? '180, 80, 255' : isWeaver ? '150, 80, 240' : '255, 90, 50', 0.35, 2.4);
       this.effects.ring(enemy.x, enemy.y, { startRadius: 30, endRadius: 380, life: 0.95, width: 14, color: rgb });
       this.effects.ring(enemy.x, enemy.y, { startRadius: 20, endRadius: 240, life: 0.7, width: 9, color: '255, 240, 220' });
       this.effects.ring(enemy.x, enemy.y, { startRadius: 10, endRadius: 140, life: 0.5, width: 6, color: rgb });
@@ -836,14 +1127,19 @@ export class Game {
       }
     } else {
       this.audio.play('kill');
-      const colors =
-        enemy.kind === 'flyer'
-          ? ['#c084fc', '#7c3aed', '#f0abfc', '#e9d5ff']
-          : ['#8fa87a', '#4d5c46', '#c9b68c', '#e7dcc0'];
+      const palettes = {
+        flyer: ['#c084fc', '#7c3aed', '#f0abfc', '#e9d5ff'],
+        runner: ['#f472b6', '#be185d', '#fbcfe8', '#ffffff'],
+        brute: ['#fb923c', '#9a3412', '#fed7aa', '#fde68a'],
+        caster: ['#38bdf8', '#1d4ed8', '#bae6fd', '#ffffff'],
+        support: ['#facc15', '#a16207', '#fef9c3', '#ffffff'],
+        elite: ['#ef4444', '#7f1d1d', '#fecaca', '#fbbf24', '#ffffff'],
+      };
+      const colors = palettes[enemy.kind] || ['#8fa87a', '#4d5c46', '#c9b68c', '#e7dcc0'];
       this.effects.burst(enemy.x, enemy.y, {
-        count: 13,
+        count: enemy.kind === 'elite' ? 26 : 13,
         colors,
-        speed: [50, 260],
+        speed: [50, enemy.kind === 'elite' ? 360 : 260],
         life: [0.25, 0.6],
         size: [2, 5],
         type: 'spark',
@@ -857,17 +1153,32 @@ export class Game {
         type: 'smoke',
         drag: 2,
       });
+      const ringRgb =
+        enemy.kind === 'flyer'
+          ? '190, 110, 255'
+          : enemy.kind === 'elite'
+            ? '239, 68, 68'
+            : enemy.kind === 'runner'
+              ? '244, 114, 182'
+              : enemy.kind === 'brute'
+                ? '249, 115, 22'
+                : enemy.kind === 'caster'
+                  ? '56, 189, 248'
+                  : enemy.kind === 'support'
+                    ? '250, 204, 21'
+                    : '160, 170, 130';
       this.effects.ring(enemy.x, enemy.y, {
         startRadius: 6,
-        endRadius: enemy.kind === 'flyer' ? 40 : 34,
+        endRadius: enemy.kind === 'elite' ? 70 : enemy.kind === 'flyer' ? 40 : 34,
         life: 0.3,
-        width: 3,
-        color: enemy.kind === 'flyer' ? '190, 110, 255' : '160, 170, 130',
+        width: enemy.kind === 'elite' ? 5 : 3,
+        color: ringRgb,
       });
     }
 
-    // Вампиризм мечника
-    if (!isBoss && p && !p.dead && p.classId === 'swordsman' && p.lifesteal > 0) {
+    // Вампиризм / жажда боя: лечит любого героя с этим свойством.
+    // Сила лечения применяется внутри p.heal() один раз.
+    if (!isBoss && p && !p.dead && Number.isFinite(p.lifesteal) && p.lifesteal > 0) {
       const healed = p.heal(p.lifesteal);
       if (healed > 0) {
         this.effects.text(p.x + rand(-8, 8), p.y - 34, `+${Math.round(healed)}`, { color: '#86efac', size: 16, life: 0.8 });
@@ -974,6 +1285,524 @@ export class Game {
         o.y = clamp(o.y, BOUNDS.minY + 24, BOUNDS.maxY - 24);
       }
     }
+  }
+
+  // ============================================================ СЕТЕВАЯ ИГРА
+  // Хост авторитетно симулирует мир и рассылает снимки; гости отправляют ввод
+  // и отрисовывают зеркало состояния.
+  _bindNetwork() {
+    const nc = this.netClient;
+    if (!nc || typeof nc.on !== 'function') return;
+
+    nc.on('input', (payload) => {
+      if (!payload || this.state !== 'playing' || this.isNetGuest) return;
+      this.applyNetInput(payload.playerId, payload.input);
+    });
+
+    nc.on('snapshot', (snap) => {
+      if (this.isNetGuest && this.state === 'playing') this.applyNetSnapshot(snap);
+    });
+
+    nc.on('gameStart', (payload) => {
+      const room = payload?.room || nc.room;
+      if (!room || !Array.isArray(room.players)) return;
+      if (nc.id && room.hostId === nc.id) this.startNetworkHost(room, nc);
+      else this.startNetworkGuest(room, nc);
+    });
+
+    nc.on('result', (payload) => {
+      if (!payload) return;
+      if (this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade') {
+        this.handleNetworkResult(payload.result, payload.stats);
+      }
+    });
+
+    nc.on('gameAbort', (payload) => {
+      this.handleNetworkAbort(payload || {});
+    });
+
+    nc.on('playerLeft', (payload) => {
+      if (this.state === 'playing' && !this.isNetGuest) {
+        this.syncNetworkRoom(payload?.room || nc.room);
+      }
+    });
+
+    nc.on('room', (info) => {
+      if (!info) return;
+      const reason = info.reason;
+      if (reason === 'disconnected' || reason === 'reconnect') {
+        if (this.net && (this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade')) {
+          this.handleNetworkAbort({
+            reason: reason === 'reconnect' ? 'reconnect' : 'disconnected',
+            message:
+              reason === 'reconnect'
+                ? 'Соединение восстановлено, но комната потеряна. Вернитесь в лобби.'
+                : 'Связь с сервером потеряна.',
+            room: null,
+          });
+        }
+        if (this.state === 'lobby') this.ui.setLobbyStatus?.('Соединение потеряно', true);
+        return;
+      }
+      if (info.room && this.state === 'playing' && !this.isNetGuest) {
+        this.syncNetworkRoom(info.room);
+      }
+      if (this.state === 'lobby') this.ui.renderLobby(info.room);
+    });
+  }
+
+  disconnectNetwork() {
+    this.net = null;
+    this.isNetGuest = false;
+    const nc = this.netClient;
+    if (!nc) return;
+    try {
+      if (nc.inRoom) nc.leaveRoom()?.catch?.(() => {});
+      nc.disconnect();
+    } catch {
+      /* сеть может быть недоступна */
+    }
+  }
+
+  startNetworkHost(room, session) {
+    const me = room.players.find((p) => p.id === session.id) || room.players[0];
+    const mode = normalizeMode(room.mode);
+    const classId = CLASSES[me?.classId] ? me.classId : 'archer';
+    this.mode = mode;
+    this.classId = classId;
+    this.resetRun();
+    this.net = session;
+    this.isNetGuest = false;
+
+    const players = room.players.slice(0, 4);
+    const n = Math.max(1, players.length);
+    this.coopMul = 1 + 0.35 * (n - 1);
+    this.coopDmgMul = 1 + 0.12 * (n - 1);
+    const cx = WORLD.w / 2;
+    const cy = WORLD.h / 2;
+    players.forEach((rp, i) => {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      const px = cx + Math.cos(a) * (players.length > 1 ? 48 : 0);
+      const py = cy + Math.sin(a) * (players.length > 1 ? 48 : 0);
+      const rpClass = CLASSES[rp.classId] ? rp.classId : 'archer';
+      const pl = new Player(rpClass, px, py, mode);
+      // Сетевая игра не меняет протокол: маг в кооперативе получает
+      // безопасную стихию по умолчанию (огонь) без отдельного экрана выбора.
+      if (pl.isMage) pl.setMageElement('fire');
+      pl.netId = rp.id;
+      pl.ownerId = rp.id;
+      if (rp.id === me.id) {
+        this.player = pl;
+      } else {
+        pl.isAlly = true;
+        pl.netInput = { x: 0, y: 0, angle: 0, firing: false };
+        this.allies.push(pl);
+      }
+    });
+    if (!this.player) {
+      this.player = new Player(classId, cx, cy, mode);
+      if (this.player.isMage) this.player.setMageElement('fire');
+      this.player.netId = me?.id;
+      this.player.ownerId = me?.id;
+    }
+    this.mageSpec = this.player.isMage ? 'fire' : null;
+    this.camera.x = this.player.x;
+    this.camera.y = this.player.y;
+    this.audio.unlock();
+    this.input.reset();
+    this._camInit = false;
+    this._camSnap = true;
+    this.state = 'playing';
+    this.ui.showScreen(null);
+    this.ui.setHudVisible(true);
+    this.ui.hidePause();
+    this.ui.hideUpgrade();
+    this.ui.hideNetworkResult?.();
+    this.ui.updateClassTheme(this.player.classId);
+    if (mode === 'chaos' && this.chaosProvider) {
+      this.chaos.setProvider((ctx) => this.chaosProvider(ctx, this));
+    }
+    this.startWave(1);
+  }
+
+  startNetworkGuest(room, session) {
+    const me = room.players.find((p) => p.id === session.id);
+    const mode = normalizeMode(room.mode);
+    const classId = CLASSES[me?.classId] ? me.classId : 'archer';
+    this.mode = mode;
+    this.classId = classId;
+    this.resetRun();
+    this.net = session;
+    this.isNetGuest = true;
+    this.mageSpec = classId === 'mage' ? 'fire' : null;
+    this.player = this.createGuestProxy(me?.id || 'guest', classId);
+    this.camera.x = this.player.x;
+    this.camera.y = this.player.y;
+    this._camInit = false;
+    this._camSnap = true;
+    this.time = 0;
+    this.wave = 1;
+    this.audio.unlock();
+    this.input.reset();
+    this.state = 'playing';
+    this.ui.showScreen(null);
+    this.ui.setHudVisible(true);
+    this.ui.hidePause();
+    this.ui.hideUpgrade();
+    this.ui.hideNetworkResult?.();
+    this.ui.updateClassTheme(classId);
+    this.ui.showBanner('СЕТЕВАЯ ИГРА', 'Вы подключились к комнате. Удачи!', 'wave');
+  }
+
+  createGuestProxy(id, classId) {
+    const base = (CLASSES[classId] || CLASSES.archer).base;
+    const self = this;
+    return {
+      id,
+      netId: id,
+      ownerId: id,
+      isAlly: true,
+      isGuestProxy: true,
+      classId,
+      x: WORLD.w / 2,
+      y: WORLD.h / 2,
+      radius: base.radius || 17,
+      facing: 0,
+      hp: base.maxHp || 120,
+      maxHp: base.maxHp || 120,
+      xp: 0,
+      xpToNext: 55,
+      level: 1,
+      iframes: 0,
+      hurtFlash: 0,
+      dead: false,
+      attackTimer: 0,
+      moving: false,
+      movePhase: 0,
+      slashAnim: 0,
+      slashDuration: 0.26,
+      slashArc: base.arc || 2.2,
+      moveX: 0,
+      moveY: 0,
+      getSlashProgress() {
+        if (this.slashAnim <= 0) return -1;
+        return clamp(1 - this.slashAnim / this.slashDuration, 0, 1);
+      },
+      get attackCooldown() {
+        return 1;
+      },
+      update() {},
+      applySnapshot(d) {
+        this.x = d.x;
+        this.y = d.y;
+        this.hp = d.hp;
+        this.maxHp = d.maxHp;
+        this.level = d.level;
+        this.facing = d.facing;
+        this.dead = d.dead;
+        this.iframes = d.iframes;
+        this.hurtFlash = d.hurtFlash;
+        this.attackTimer = d.attackTimer;
+        this.slashAnim = d.slashAnim;
+        this.moving = d.moving;
+        if (Number.isFinite(d.movePhase)) this.movePhase = d.movePhase;
+        if (typeof d.classId === 'string') this.classId = d.classId;
+      },
+      _self: self,
+    };
+  }
+
+  updateNetworkGuest(dt) {
+    this.effects.update(dt);
+    const p = this.player;
+    if (p) {
+      p.iframes = Math.max(0, p.iframes - dt);
+      p.hurtFlash = Math.max(0, p.hurtFlash - dt * 4.5);
+      p.slashAnim = Math.max(0, p.slashAnim - dt);
+      if (p.moving) p.movePhase += dt * 10;
+    }
+    if (!this.net) return;
+    this._netTick += dt;
+    if (this._netTick >= 0.05) {
+      this._netTick = 0;
+      let x = 0;
+      let y = 0;
+      let angle = p ? p.facing : 0;
+      let firing = false;
+      try {
+        const move = this.input.getMove();
+        if (move) {
+          x = Number.isFinite(move.x) ? clamp(move.x, -1, 1) : 0;
+          y = Number.isFinite(move.y) ? clamp(move.y, -1, 1) : 0;
+          if (p && (Math.abs(x) > 0.05 || Math.abs(y) > 0.05)) {
+            p.x = clamp(p.x + x * 250 * dt * 3, BOUNDS.minX, BOUNDS.maxX);
+            p.y = clamp(p.y + y * 250 * dt * 3, BOUNDS.minY, BOUNDS.maxY);
+          }
+          p.moving = Math.abs(x) > 0.06 || Math.abs(y) > 0.06;
+        }
+        const aim = this.input.getAim(p, this.camera);
+        if (aim) {
+          angle = Number.isFinite(aim.angle) ? aim.angle : angle;
+          firing = !!aim.firing;
+        }
+      } catch {
+        /* ввод может быть недоступен */
+      }
+      this.net.sendInput({ x, y, angle, firing });
+    }
+  }
+
+  applyNetInput(playerId, input) {
+    if (!input || typeof input !== 'object') return;
+    const ally = this.allies.find((a) => a.ownerId === playerId);
+    if (!ally) return;
+    ally.netInput = {
+      x: Number.isFinite(input.x) ? clamp(input.x, -1, 1) : 0,
+      y: Number.isFinite(input.y) ? clamp(input.y, -1, 1) : 0,
+      angle: Number.isFinite(input.angle) ? input.angle : 0,
+      firing: !!input.firing,
+    };
+  }
+
+  networkHostTick(dt) {
+    if (!this.net || !this.player) return;
+    this._netTick += dt;
+    if (this._netTick < 0.05) return;
+    this._netTick = 0;
+    this.net.sendSnapshot(this.buildNetworkSnapshot());
+  }
+
+  buildNetworkSnapshot() {
+    const r = (v, d = 1) => {
+      const f = 10 ** d;
+      return Number.isFinite(v) ? Math.round(v * f) / f : 0;
+    };
+    const allPlayers = [this.player, ...this.allies].filter(Boolean);
+    const snap = {
+      t: r(this.time, 2),
+      wave: this.wave,
+      kills: this.kills,
+      state: this.state === 'victory' || this.state === 'defeat' ? this.state : 'playing',
+      mode: this.mode,
+      bossId: this.boss && !this.boss.dead ? this.boss.bossId : null,
+      players: allPlayers.map((p) => [
+        p.ownerId || p.netId || 'host',
+        r(p.x),
+        r(p.y),
+        Math.max(0, Math.round(p.hp)),
+        Math.round(p.maxHp),
+        r(p.facing, 2),
+        p.classId,
+        p.level,
+        p.dead ? 1 : 0,
+        r(p.iframes, 2),
+        r(p.slashAnim, 2),
+        r(p.movePhase, 1),
+        Math.max(0, Math.round(p.xp || 0)),
+        Math.max(1, Math.round(p.xpToNext || 55)),
+        Math.max(0, Math.round(p.shield || 0)),
+      ]),
+      enemies: this.enemies
+        .filter((e) => !e.dead)
+        .slice(0, 60)
+        .map((e) => [
+          r(e.x),
+          r(e.y),
+          r(e.radius),
+          r(e.facing, 2),
+          e.kind,
+          e.isBoss ? 1 : 0,
+          e.bossId || '',
+          Math.max(0, Math.round(e.hp)),
+          Math.round(e.maxHp),
+          r(e.hover || 0),
+          r(e.seed || 0, 1),
+          e.phase || 0,
+        ]),
+      arrows: this.combat.arrows.slice(0, 80).map((a) => [
+        a.kind === 'bolt' ? 1 : 0,
+        r(a.x),
+        r(a.y),
+        r(a.angle, 2),
+      ]),
+      orbs: this.combat.enemyOrbs.slice(0, 96).map((o) => [r(o.x), r(o.y), r(o.vx, 1), r(o.vy, 1), o.rgb || '']),
+      event: this.mode === 'chaos' && this.chaos.current ? this.chaos.current.name : null,
+      eventPhase: this.mode === 'chaos' && this.chaos.current ? this.chaos.phase : null,
+      eventLeft: this.mode === 'chaos' && this.chaos.current ? r(this.chaos.timeLeft, 1) : 0,
+      stats: this.getRunStats(),
+    };
+    return snap;
+  }
+
+  applyNetSnapshot(snap) {
+    if (!this.isNetGuest || !snap || typeof snap !== 'object') return;
+    if (!Array.isArray(snap.players)) return;
+    const meId = this.net ? this.net.id : null;
+    const p = this.player;
+    const meRow = snap.players.find((row) => row[0] === meId) || snap.players[0];
+    if (meRow && p) {
+      p.classId = meRow[6] || p.classId;
+      p.applySnapshot({
+        x: meRow[1],
+        y: meRow[2],
+        hp: meRow[3],
+        maxHp: meRow[4],
+        facing: meRow[5],
+        classId: meRow[6],
+        level: meRow[7],
+        dead: !!meRow[8],
+        iframes: meRow[9],
+        slashAnim: meRow[10],
+        movePhase: meRow[11],
+        attackTimer: 0,
+        hurtFlash: 0,
+      });
+      if (Number.isFinite(meRow[12])) p.xp = meRow[12];
+      if (Number.isFinite(meRow[13])) p.xpToNext = meRow[13];
+      if (Number.isFinite(meRow[14])) p.shield = meRow[14];
+    }
+
+    // Зеркалируем остальных игроков как союзников.
+    const incomingAllies = [];
+    for (const row of snap.players) {
+      if (!Array.isArray(row) || row.length < 8) continue;
+      const id = row[0];
+      if (!id || id === meId) continue;
+      let proxy = this.allies.find((a) => a.ownerId === id);
+      if (!proxy) {
+        proxy = this.createGuestProxy(id, row[6] || 'archer');
+        this.allies.push(proxy);
+      }
+      proxy.applySnapshot({
+        x: row[1],
+        y: row[2],
+        hp: row[3],
+        maxHp: row[4],
+        facing: row[5],
+        classId: row[6],
+        level: row[7],
+        dead: !!row[8],
+        iframes: row[9],
+        slashAnim: row[10],
+        movePhase: row[11],
+        attackTimer: 0,
+        hurtFlash: 0,
+      });
+      incomingAllies.push(id);
+    }
+    const idSet = new Set(incomingAllies);
+    this.allies = this.allies.filter((a) => idSet.has(a.ownerId));
+    const activeEvent = snap.event
+      ? {
+          id: 'net-event',
+          name: String(snap.event),
+          description: snap.eventPhase === 'warning' ? 'Предвестник события Хаоса' : 'Событие Хаоса активно',
+          icon: '✦',
+          color: '192, 132, 252',
+          duration: snap.eventLeft || 0,
+          warning: snap.eventLeft || 0,
+          modifiers: {},
+        }
+      : null;
+    if (activeEvent) {
+      this.chaos.phase = snap.eventPhase === 'warning' ? 'warning' : 'active';
+      this.chaos.current = activeEvent;
+      this.chaos.phaseTimer = snap.eventLeft || 0;
+    } else if (this.chaos.current) {
+      this.chaos.phase = 'idle';
+      this.chaos.current = null;
+      this.chaos.phaseTimer = 0;
+    }
+    if (Number.isFinite(snap.wave)) this.wave = snap.wave;
+    if (Number.isFinite(snap.kills)) this.kills = snap.kills;
+    if (Number.isFinite(snap.t)) this.time = snap.t;
+    const enemyList = Array.isArray(snap.enemies) ? snap.enemies : [];
+    this.enemies = enemyList.slice(0, 60).map((row) => ({
+      x: row[0],
+      y: row[1],
+      radius: row[2],
+      facing: row[3],
+      kind: row[4] || 'ground',
+      isBoss: !!row[5],
+      bossId: row[6],
+      name: row[6] === 'weaver' ? 'Ткач Бездны' : row[6] === 'chaoslord' ? 'Владыка Хаоса' : 'Мясник Бездны',
+      title: row[6] === 'chaoslord' ? 'Финальный босс' : 'Мини-босс',
+      hp: row[7],
+      maxHp: row[8],
+      hover: row[9] || 0,
+      seed: row[10] || 0,
+      phase: row[11] || 1,
+      dead: false,
+      flash: 0,
+    }));
+    this.boss = this.enemies.find((e) => e.isBoss) || null;
+    const arrows = Array.isArray(snap.arrows) ? snap.arrows : [];
+    this.combat.arrows = arrows.slice(0, 80).map((row) => ({
+      kind: row[0] ? 'bolt' : 'arrow',
+      x: row[1],
+      y: row[2],
+      angle: row[3],
+      vx: Math.cos(row[3]) * 800,
+      vy: Math.sin(row[3]) * 800,
+    }));
+    const orbs = Array.isArray(snap.orbs) ? snap.orbs : [];
+    this.combat.enemyOrbs = orbs.slice(0, 96).map((row) => ({
+      x: row[0],
+      y: row[1],
+      vx: row[2],
+      vy: row[3],
+      rgb: row[4] || '244, 114, 182',
+      seed: 0,
+    }));
+    if (snap.state === 'victory' || snap.state === 'defeat') {
+      this.handleNetworkResult(snap.state, snap.stats);
+    }
+  }
+
+  handleNetworkResult(result, stats) {
+    if (this.state === result) return;
+    this.state = result;
+    this.input.reset();
+    this.audio.play(result === 'victory' ? 'victory' : 'defeat');
+    this.ui.showNetworkResult(result, stats || this.getRunStats());
+  }
+
+  // Обновление состава комнаты (например, гость отключился).
+  handleNetworkAbort(payload = {}) {
+    const wasPlaying = this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade';
+    this.net = null;
+    this.isNetGuest = false;
+    this.input.reset();
+    if (wasPlaying) this.resetRun();
+    this.state = 'lobby';
+    if (payload.result) {
+      this.ui.hidePause?.();
+      this.ui.hideUpgrade?.();
+      this.ui.showNetworkResult(payload.result, payload.stats || this.getRunStats());
+      return;
+    }
+    this.ui.hidePause?.();
+    this.ui.hideUpgrade?.();
+    this.ui.hideNetworkResult?.();
+    this.ui.setHudVisible(false);
+    this.ui.clearBanner();
+    this.ui.showScreen('lobby');
+    const room = payload.room || this.netClient?.room || null;
+    this.ui.renderLobby(room);
+    if (payload.message) {
+      this.ui.setLobbyStatus?.(payload.message, true);
+      this.ui.showBanner?.('СЕТЕВАЯ ИГРА', payload.message, 'boss');
+    }
+  }
+
+  syncNetworkRoom(room) {
+    if (!room || !Array.isArray(room.players) || this.isNetGuest) return;
+    const ids = new Set(room.players.map((p) => p.id));
+    this.allies = this.allies.filter((a) => {
+      if (ids.has(a.ownerId)) return true;
+      this.effects?.text?.(a.x, a.y - 34, 'Союзник покинул бой', { color: '#fca5a5', size: 15, life: 1.2 });
+      return false;
+    });
   }
 
   // ============================================================ АТМОСФЕРА

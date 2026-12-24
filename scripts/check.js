@@ -29,7 +29,11 @@ const REQUIRED_FILES = [
   'public/js/game/combat.js',
   'public/js/game/waves.js',
   'public/js/game/upgrades.js',
+  'public/js/game/chaos.js',
   'public/js/game/records.js',
+  'public/js/net/socketClient.js',
+  'server/rooms.js',
+  'server/chaosAi.js',
   'public/js/game/game.js',
   'public/js/render/arena.js',
   'public/js/render/effects.js',
@@ -85,6 +89,7 @@ if (FORBIDDEN_FILES.every((rel) => !existsSync(path.join(ROOT, rel)))) {
 console.log('\n2) Синтаксис JavaScript (node --check)');
 const jsFiles = [
   path.join(ROOT, 'server.js'),
+  ...walkJs(path.join(ROOT, 'server')),
   ...walkJs(path.join(ROOT, 'public')),
   ...walkJs(path.join(ROOT, 'scripts')),
   ...walkJs(path.join(ROOT, 'tests')),

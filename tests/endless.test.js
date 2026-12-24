@@ -1,5 +1,5 @@
-// Тесты Endless Mode: продолжение после волны 10, улучшения за уровни,
-// повторяемые улучшения, масштабирование врагов, рекорды и неизменность Classic.
+// Тесты Endless Mode: продолжение после волны 15, улучшения за уровни,
+// повторяемые улучшения, масштабирование врагов, рекорды и Classic Mode.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,53 +63,60 @@ function simulateWave(n, endless, maxSeconds = 240) {
   return { wm, spawned, t };
 }
 
-test('Endless: после волны 10 игра продолжается с волны 11', () => {
-  assert.equal(FINAL_WAVE, 10);
-  assert.equal(getWaveDefinition(11, false), undefined, 'Classic по-прежнему ограничен 10 волнами');
-  assert.equal(getWaveDefinition(11, true).wave, 11);
+test('Endless: после волны 15 игра продолжается с волны 16', () => {
+  assert.equal(FINAL_WAVE, 15);
+  assert.equal(getWaveDefinition(16, false), undefined, 'Classic по-прежнему ограничен 15 волнами');
+  assert.equal(getWaveDefinition(16, true).wave, 16);
 
   const wm = new WaveManager({});
-  assert.throws(() => wm.startWave(11), /Unknown wave/, 'Classic не знает волну 11');
-  const def = wm.startWave(11, true);
-  assert.equal(def.wave, 11);
+  assert.throws(() => wm.startWave(16), /Unknown wave/, 'Classic не знает волну 16');
+  const def = wm.startWave(16, true);
+  assert.equal(def.wave, 16);
   assert.equal(wm.phase, 'active');
   assert.ok(wm.queue.ground + wm.queue.flyer > 0);
+  assert.equal(wm.bossSpawned, true, '16-я волна без босса');
 
-  const { wm: wm2, spawned } = simulateWave(11, true);
+  const { wm: wm2, spawned } = simulateWave(16, true);
   assert.equal(wm2.hasPendingSpawns(), false);
   assert.equal(spawned.length, wm2.totalToSpawn);
-  assert.ok(spawned.every((s) => s.wave === 11));
+  assert.ok(spawned.every((s) => s.wave === 16));
   assert.equal(spawned.some((s) => s.type === 'boss'), false);
 });
 
-test('Endless: зачистка волны 10 не завершает забег, а запускает волну 11', () => {
-  const endless = {
-    mode: 'endless',
-    waves: { stop() {}, def: WAVES[9] },
+test('Endless: зачистка финальных волн не завершает забег победой', () => {
+  const makeState = (mode) => ({
+    mode,
+    waves: { stop() {}, def: WAVES[14] },
     ui: { showBanner() {} },
     recordEndlessRun() {},
     victoryCalls: 0,
     scheduleVictory() {
       this.victoryCalls++;
     },
-  };
-  Game.prototype.onWaveCleared.call(endless, 10);
-  assert.equal(endless.victoryCalls, 0);
-  assert.equal(endless.nextAction, 'nextWave');
+  });
 
-  const classic = {
-    mode: 'classic',
-    waves: { stop() {}, def: WAVES[9] },
-    ui: { showBanner() {} },
-    recordEndlessRun() {},
-    victoryCalls: 0,
-    scheduleVictory() {
-      this.victoryCalls++;
-    },
-  };
-  Game.prototype.onWaveCleared.call(classic, 10);
-  assert.equal(classic.victoryCalls, 1, 'Classic завершается победой на волне 10');
-  assert.equal(classic.nextAction, undefined);
+  // Волна 10 — этап улучшения, но не победа.
+  const endless10 = makeState('endless');
+  Game.prototype.onWaveCleared.call(endless10, 10);
+  assert.equal(endless10.victoryCalls, 0);
+  assert.equal(endless10.nextAction, 'upgrade');
+
+  // Волна 15 в Endless — сразу следующая волна, не победа.
+  const endless15 = makeState('endless');
+  Game.prototype.onWaveCleared.call(endless15, 15);
+  assert.equal(endless15.victoryCalls, 0);
+  assert.equal(endless15.nextAction, 'nextWave');
+
+  // Classic: волна 10 — улучшение, победа только после 15-й.
+  const classic10 = makeState('classic');
+  Game.prototype.onWaveCleared.call(classic10, 10);
+  assert.equal(classic10.victoryCalls, 0);
+  assert.equal(classic10.nextAction, 'upgrade');
+
+  const classic15 = makeState('classic');
+  Game.prototype.onWaveCleared.call(classic15, 15);
+  assert.equal(classic15.victoryCalls, 1, 'Classic завершается победой на волне 15');
+  assert.equal(classic15.nextAction, undefined);
 });
 
 test('Endless: выбор улучшения открывается после каждого второго уровня', () => {
@@ -228,34 +235,36 @@ test('Endless: повторяемые улучшения масштабирую�
 });
 
 test('Endless: масштабирование волн плавное и ограничено на очень высоких волнах', () => {
-  const w10 = WAVES[9];
-  const w11 = getEndlessWave(11);
-  const w12 = getEndlessWave(12);
-  assert.ok(w11.hpMul > w10.hpMul);
-  assert.ok(w11.hpMul < w10.hpMul * 1.25, 'волна 11 не должна быть чрезмерно сильной');
-  assert.ok(w11.dmgMul >= w10.dmgMul);
-  assert.ok(w11.dmgMul < w10.dmgMul * 1.15);
-  assert.ok(w12.hpMul >= w11.hpMul);
-  assert.ok(w12.dmgMul >= w11.dmgMul);
+  const w15 = WAVES[14];
+  const w16 = getEndlessWave(16);
+  const w17 = getEndlessWave(17);
+  assert.ok(w16.hpMul > w15.hpMul);
+  assert.ok(w16.hpMul < w15.hpMul * 1.25, 'волна 16 не должна быть чрезмерно сильной');
+  assert.ok(w16.dmgMul >= w15.dmgMul);
+  assert.ok(w16.dmgMul < w15.dmgMul * 1.15);
+  assert.ok(w17.hpMul >= w16.hpMul);
+  assert.ok(w17.dmgMul >= w16.dmgMul);
 
   let prevHp = 0;
-  for (let n = 11; n <= 80; n++) {
+  for (let n = 16; n <= 80; n++) {
     const def = getEndlessWave(n);
     assert.equal(def.wave, n);
     assert.ok(def.hpMul >= prevHp, `hpMul не падает на волне ${n}`);
     prevHp = def.hpMul;
     assert.ok(def.maxAlive > 0 && def.maxAlive <= ENDLESS_LIMITS.maxAlive);
-    assert.ok(def.ground + def.flyer > 0 || def.boss, `волна ${n} кого-то спавнит`);
+    const total = def.ground + def.flyer + def.runner + def.brute + def.caster + def.support + def.elite;
+    assert.ok(total > 0 || def.boss, `волна ${n} кого-то спавнит`);
   }
 
-  // Боссы каждые 5 волн, особо сложный — каждые 10.
-  for (let n = 11; n <= 100; n++) {
+  // Боссы каждые 5 волн: 10/15-е — Владыка, остальные — Мясник или Ткач.
+  for (let n = 16; n <= 100; n++) {
     const def = getEndlessWave(n);
-    if (n % 10 === 0) {
+    if (n % 10 === 0 || n % 15 === 0) {
       assert.equal(def.boss, BOSS_IDS.chaoslord, `волна ${n}`);
       assert.ok(def.bossHpMul > 0 && Number.isFinite(def.bossHpMul));
     } else if (n % 5 === 0) {
-      assert.equal(def.boss, BOSS_IDS.butcher, `волна ${n}`);
+      const expected = Math.floor(n / 5) % 2 === 0 ? BOSS_IDS.weaver : BOSS_IDS.butcher;
+      assert.equal(def.boss, expected, `волна ${n}`);
     } else {
       assert.equal(def.boss, undefined, `волна ${n}`);
     }
@@ -298,11 +307,17 @@ test('Endless: информация о предстоящем боссе', () =>
   );
   assert.deepEqual(
     { wave: getUpcomingBoss(10, 'endless').wave, bossId: getUpcomingBoss(10, 'endless').bossId },
-    { wave: 15, bossId: BOSS_IDS.butcher }
+    { wave: 15, bossId: BOSS_IDS.chaoslord }
   );
   assert.equal(getUpcomingBoss(20, 'endless').wave, 25);
+  assert.equal(getUpcomingBoss(20, 'endless').bossId, BOSS_IDS.butcher);
+  assert.equal(getUpcomingBoss(29, 'endless').bossId, BOSS_IDS.chaoslord);
+  assert.equal(getUpcomingBoss(1, 'classic').wave, 5);
   assert.equal(getUpcomingBoss(5, 'classic').wave, 10);
-  assert.equal(getUpcomingBoss(10, 'classic'), null);
+  assert.equal(getUpcomingBoss(5, 'classic').bossId, BOSS_IDS.weaver);
+  assert.equal(getUpcomingBoss(10, 'classic').wave, 15);
+  assert.equal(getUpcomingBoss(10, 'classic').bossId, BOSS_IDS.chaoslord);
+  assert.equal(getUpcomingBoss(15, 'classic'), null);
 });
 
 test('Рекорды Classic и Endless хранятся раздельно и обновляются по максимумам', () => {
@@ -338,14 +353,26 @@ test('Рекорды Classic и Endless хранятся раздельно и �
   assert.deepEqual(loadEndlessRecords(storage), { maxWave: 0, maxLevel: 0, maxTime: 0, maxKills: 3 });
 });
 
-test('Classic Mode не изменился: пул, волны и условия победы', () => {
+test('Classic Mode 2.0: пул, 15 волн и условия победы', () => {
   const p = new Player('archer', 500, 600);
   assert.equal(p.mode, 'classic');
   assert.deepEqual(
     createUpgradePool(p).map((u) => u.id),
-    ['damage', 'speed', 'vitality', 'attackSpeed', 'range', 'pierce', 'doubleShot']
+    [
+      'damage',
+      'speed',
+      'vitality',
+      'attackSpeed',
+      'armor',
+      'regen',
+      'healing',
+      'range',
+      'pierce',
+      'doubleShot',
+      'stormVolley',
+    ]
   );
-  assert.equal(WAVES.length, 10);
-  assert.equal(rollUpgradeChoices(p, 10).length, 7);
+  assert.equal(WAVES.length, 15);
+  assert.equal(rollUpgradeChoices(p, 20).length, 11);
   assert.equal(getUpcomingBoss(1, 'classic').wave, 5);
 });

@@ -1,6 +1,7 @@
 // Боссы:
 //  - Мясник Бездны (волна 5, мини-босс): рывок по полосе и сокрушающий удар по кругу;
-//  - Владыка Хаоса (волна 10, финальный босс): круговая нова, зоны взрыва,
+//  - Ткач Бездны (волна 10, мини-босс): паутина-полосы, выводок и круговая нова;
+//  - Владыка Хаоса (волна 15, финальный босс): круговая нова, зоны взрыва,
 //    призыв прислужников и ближний удар. Со второй фазы (50% HP) атаки усилены.
 // Все особые атаки имеют телеграфы (см. render/effects.js).
 
@@ -31,6 +32,34 @@ export const BOSS_DEFS = {
     chargeWindup: 0.85,
     chargeWindupEnraged: 0.7,
     colorRgb: '255, 96, 56',
+  },
+  weaver: {
+    id: 'weaver',
+    name: 'Ткач Бездны',
+    title: 'Мини-босс',
+    hp: 2400,
+    radius: 50,
+    speed: 88,
+    xp: 320,
+    touchDamage: 13,
+    colorRgb: '168, 85, 247',
+    webDamage: 18,
+    webWindup: 0.95,
+    webWindupPhase2: 0.75,
+    webLength: 560,
+    webWidth: 58,
+    webCount: 3,
+    webCountPhase2: 4,
+    broodCount: 3,
+    broodCountPhase2: 4,
+    broodWindup: 0.9,
+    broodWindupPhase2: 0.72,
+    novaDamage: 12,
+    novaWindup: 0.8,
+    novaWindupPhase2: 0.64,
+    novaCount: 10,
+    novaCountPhase2: 14,
+    blinkDistance: 260,
   },
   chaoslord: {
     id: 'chaoslord',
@@ -85,8 +114,8 @@ export class Boss extends EnemyBase {
     this.dmgMul = opts.dmgMul || 1;
     this.touchDamage = def.touchDamage;
     this.facing = opts.facing ?? 0;
-    this.knockbackResist = bossId === 'butcher' ? 0.18 : 0.08;
-    this.stunScale = bossId === 'butcher' ? 0.15 : 0.08;
+    this.knockbackResist = bossId === 'butcher' ? 0.18 : bossId === 'weaver' ? 0.12 : 0.08;
+    this.stunScale = bossId === 'butcher' ? 0.15 : bossId === 'weaver' ? 0.12 : 0.08;
 
     this.state = 'intro';
     this.stateTimer = 0.9;
@@ -100,6 +129,19 @@ export class Boss extends EnemyBase {
       this.chargeHit = false;
       this.armSwing = 0;
       this.armTarget = 0;
+    } else if (bossId === 'weaver') {
+      this.phase = 1;
+      this.attackCd = 1.1;
+      this.touchCd = 0;
+      this.patternIndex = 0;
+      this.lastAttack = null;
+      this.orbitDir = Math.random() < 0.5 ? -1 : 1;
+      this.castKind = null;
+      this.castCount = 0;
+      this.castOffset = 0;
+      this.pendingSummons = [];
+      this.blinkCd = 3;
+      this.webAngles = [];
     } else {
       this.phase = 1;
       this.attackCd = 1.0;
@@ -122,6 +164,7 @@ export class Boss extends EnemyBase {
     if (this.dead) return;
     this.decayTimers(dt);
     if (this.bossId === 'butcher') this.updateButcher(dt, game);
+    else if (this.bossId === 'weaver') this.updateWeaver(dt, game);
     else this.updateChaosLord(dt, game);
   }
 
@@ -141,7 +184,7 @@ export class Boss extends EnemyBase {
 
   // ============================================================ МЯСНИК БЕЗДНЫ
   updateButcher(dt, game) {
-    const p = game.player;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
     const def = this.def;
     this.touchCd = Math.max(0, this.touchCd - dt);
 
@@ -312,7 +355,7 @@ export class Boss extends EnemyBase {
 
   executeButcherSlam(game) {
     const def = this.def;
-    const p = game.player;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
     this.telegraphing = false;
     this.armTarget = -0.4;
     const radius = def.slamRadius;
@@ -383,9 +426,368 @@ export class Boss extends EnemyBase {
     }
   }
 
+  // ============================================================ ТКАЧ БЕЗДНЫ
+  updateWeaver(dt, game) {
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
+    const def = this.def;
+    this.touchCd = Math.max(0, this.touchCd - dt);
+    this.blinkCd = Math.max(0, (this.blinkCd || 0) - dt);
+
+    if (this.phase === 1 && this.hp <= this.maxHp * 0.5) this.enterWeaverPhase2(game);
+    this.updatePendingWeaver(dt, game);
+
+    if (this.stun > 0) {
+      this.stun -= dt;
+      this.moveWithKnockback(dt);
+      return;
+    }
+
+    const dx = p.x - this.x;
+    const dy = p.y - this.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const toPlayer = Math.atan2(dy, dx);
+    const enr = this.phase === 2;
+    const speed = this.speed * (enr ? 1.22 : 1);
+    this.clampInside(2);
+
+    switch (this.state) {
+      case 'intro': {
+        this.facing = normAngle(this.facing + angleDiff(toPlayer, this.facing) * Math.min(1, dt * 5));
+        this.stateTimer -= dt;
+        if (this.stateTimer <= 0) {
+          this.state = 'idle';
+          this.telegraphing = false;
+        }
+        break;
+      }
+
+      case 'idle': {
+        this.attackCd -= dt;
+        this.facing = normAngle(this.facing + angleDiff(toPlayer, this.facing) * Math.min(1, dt * 5));
+        this.moveWithKnockback(dt);
+
+        // Держит среднюю дистанцию, кружит и отступает при сближении.
+        let mx = 0;
+        let my = 0;
+        if (d > 420) {
+          mx = dx / d;
+          my = dy / d;
+        } else if (d < 230) {
+          mx = -dx / d;
+          my = -dy / d;
+        } else {
+          mx = (-dy / d) * this.orbitDir * 0.65;
+          my = (dx / d) * this.orbitDir * 0.65;
+        }
+        const edge = 150;
+        if (this.x < BOUNDS.minX + edge) mx += 1;
+        else if (this.x > BOUNDS.maxX - edge) mx -= 1;
+        if (this.y < BOUNDS.minY + edge) my += 1;
+        else if (this.y > BOUNDS.maxY - edge) my -= 1;
+        const ml = Math.hypot(mx, my);
+        if (ml > 1) {
+          mx /= ml;
+          my /= ml;
+        }
+        this.x += mx * speed * dt;
+        this.y += my * speed * dt;
+
+        if (d < this.radius + p.radius - 8 && this.touchCd <= 0 && !p.dead) {
+          if (p.takeDamage(this.touchDamage * this.dmgMul, game, { source: 'boss' })) this.touchCd = 0.9;
+        }
+
+        if (this.blinkCd <= 0 && d < 190 && !p.dead) {
+          this.startWeaverBlink(game, toPlayer);
+        } else if (this.attackCd <= 0 && !p.dead) {
+          this.chooseWeaverAttack(game, d);
+        }
+        break;
+      }
+
+      case 'cast': {
+        this.stateTimer -= dt;
+        this.facing = normAngle(this.facing + angleDiff(toPlayer, this.facing) * Math.min(1, dt * 1.2));
+        this.moveWithKnockback(dt);
+        if (this.stateTimer <= 0) this.executeWeaverCast(game);
+        break;
+      }
+
+      case 'recover': {
+        this.stateTimer -= dt;
+        this.moveWithKnockback(dt);
+        if (this.stateTimer <= 0) {
+          this.state = 'idle';
+          this.telegraphing = false;
+        }
+        break;
+      }
+
+      default:
+        this.state = 'idle';
+    }
+
+    this.clampInside(2);
+  }
+
+  enterWeaverPhase2(game) {
+    this.phase = 2;
+    this.orbitDir *= -1;
+    this.attackCd = Math.min(this.attackCd, 0.6);
+    this.stun = 0;
+    game.audio.play('roar');
+    game.effects.flash('150, 60, 255', 0.38, 2.4);
+    game.effects.shake(15);
+    game.effects.ring(this.x, this.y, { startRadius: 30, endRadius: 330, life: 0.8, width: 11, color: '216, 120, 255' });
+    game.effects.ring(this.x, this.y, { startRadius: 18, endRadius: 210, life: 0.6, width: 7, color: '255, 240, 255' });
+    game.effects.burst(this.x, this.y, {
+      count: 30,
+      colors: ['#c084fc', '#f0abfc', '#67e8f9', '#ffffff'],
+      speed: [100, 380],
+      life: [0.45, 0.9],
+      size: [2, 5.5],
+      type: 'spark',
+    });
+    game.effects.text(this.x, this.y - this.radius - 40, 'ПАУТИНА ПЛОТНЕЕТ!', { color: '#e9d5ff', size: 25, life: 1.4 });
+  }
+
+  chooseWeaverAttack(game, d) {
+    if (d < 170 && this.lastAttack !== 'web') {
+      this.lastAttack = 'web';
+      this.startWeaverWeb(game);
+      return;
+    }
+    const order = ['web', 'brood', 'nova'];
+    let key = order[this.patternIndex % 3];
+    this.patternIndex++;
+    if (key === 'brood' && game.countAdds() >= (this.phase === 2 ? 5 : 4)) key = 'nova';
+    this.lastAttack = key;
+    if (key === 'web') this.startWeaverWeb(game);
+    else if (key === 'brood') this.startWeaverBrood(game);
+    else this.startWeaverNova(game);
+  }
+
+  startWeaverWeb(game) {
+    const def = this.def;
+    const enr = this.phase === 2;
+    const windup = enr ? def.webWindupPhase2 : def.webWindup;
+    const count = enr ? def.webCountPhase2 : def.webCount;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
+    const base = Math.atan2(p.y - this.y, p.x - this.x);
+    const spread = 0.42;
+    this.state = 'cast';
+    this.castKind = 'web';
+    this.stateTimer = windup;
+    this.telegraphing = true;
+    this.attackCd = 1.1;
+    this.webAngles = [];
+    for (let i = 0; i < count; i++) {
+      const angle = base + (i - (count - 1) / 2) * spread;
+      this.webAngles.push(angle);
+      game.effects.telegraph({
+        shape: 'lane',
+        follow: this,
+        angle,
+        length: def.webLength,
+        width: def.webWidth,
+        life: windup,
+        color: enr ? '255, 120, 220' : '190, 120, 255',
+        source: this,
+      });
+    }
+    game.audio.play('slamWarn');
+  }
+
+  executeWeaverWeb(game) {
+    const def = this.def;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
+    this.telegraphing = false;
+    const angles = this.webAngles || [];
+    for (const angle of angles) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const dx = p.x - this.x;
+      const dy = p.y - this.y;
+      const proj = dx * cos + dy * sin;
+      if (proj < 0 || proj > def.webLength) continue;
+      const perp = Math.abs(-dx * sin + dy * cos);
+      if (perp <= def.webWidth * 0.5 + p.radius * 0.6) {
+        if (p.takeDamage(def.webDamage * this.dmgMul, game, { source: 'web' })) {
+          p.slowTimer = Math.max(p.slowTimer || 0, 1.4);
+          p.slowMul = 0.55;
+        }
+      }
+      const ex = this.x + cos * def.webLength;
+      const ey = this.y + sin * def.webLength;
+      game.effects.ring(ex, ey, {
+        startRadius: 8,
+        endRadius: 40,
+        life: 0.35,
+        width: 4,
+        color: this.phase === 2 ? '255, 120, 220' : '190, 120, 255',
+      });
+    }
+    game.effects.ring(this.x, this.y, {
+      startRadius: this.radius,
+      endRadius: 180,
+      life: 0.45,
+      width: 8,
+      color: this.phase === 2 ? '255, 120, 220' : '190, 120, 255',
+    });
+    game.effects.shake(6);
+    game.audio.play('zone');
+    this.state = 'recover';
+    this.stateTimer = 0.5;
+    this.attackCd = this.phase === 2 ? 0.65 : 0.9;
+  }
+
+  startWeaverBrood(game) {
+    const def = this.def;
+    const enr = this.phase === 2;
+    const windup = enr ? def.broodWindupPhase2 : def.broodWindup;
+    const count = enr ? def.broodCountPhase2 : def.broodCount;
+    this.state = 'cast';
+    this.castKind = 'brood';
+    this.stateTimer = windup;
+    this.telegraphing = true;
+    this.attackCd = 1.1;
+    this.pendingSummons = [];
+    const types = enr ? ['runner', 'runner', 'caster', 'runner'] : ['runner', 'runner', 'ground'];
+    const baseAngle = Math.random() * TAU;
+    for (let i = 0; i < count; i++) {
+      const a = baseAngle + (i / count) * TAU;
+      const rr = 120 + (i % 2) * 30;
+      const x = clamp(this.x + Math.cos(a) * rr, BOUNDS.minX + 78, BOUNDS.maxX - 78);
+      const y = clamp(this.y + Math.sin(a) * rr, BOUNDS.minY + 78, BOUNDS.maxY - 78);
+      const delay = i * 0.07;
+      const life = windup + delay;
+      this.pendingSummons.push({ type: types[i % types.length], x, y, timer: life });
+      game.effects.telegraph({ shape: 'circle', x, y, radius: 30, life, color: '190, 120, 255', source: this });
+    }
+    game.audio.play('slamWarn');
+  }
+
+  startWeaverNova(game) {
+    const def = this.def;
+    const enr = this.phase === 2;
+    const windup = enr ? def.novaWindupPhase2 : def.novaWindup;
+    const count = enr ? def.novaCountPhase2 : def.novaCount;
+    this.state = 'cast';
+    this.castKind = 'nova';
+    this.stateTimer = windup;
+    this.castCount = count;
+    this.castOffset = Math.random() * TAU;
+    this.telegraphing = true;
+    this.attackCd = 1.1;
+    game.effects.telegraph({
+      shape: 'radial',
+      follow: this,
+      radius: 620,
+      count,
+      offset: this.castOffset,
+      life: windup,
+      color: enr ? '255, 120, 220' : '190, 120, 255',
+      source: this,
+    });
+    game.audio.play('slamWarn');
+  }
+
+  executeWeaverCast(game) {
+    this.telegraphing = false;
+    if (this.castKind === 'web') {
+      this.executeWeaverWeb(game);
+      return;
+    }
+    if (this.castKind === 'nova') {
+      const enr = this.phase === 2;
+      const count = this.castCount || 10;
+      const offset = this.castOffset || 0;
+      for (let i = 0; i < count; i++) {
+        const a = offset + (i / count) * TAU;
+        game.combat.spawnEnemyOrb(
+          this.x + Math.cos(a) * (this.radius + 10),
+          this.y + Math.sin(a) * (this.radius + 10),
+          a,
+          {
+            speed: enr ? 252 : 236,
+            radius: 8.5,
+            damage: this.def.novaDamage * this.dmgMul,
+            rgb: enr ? '255, 120, 220' : '190, 120, 255',
+            range: 1080,
+            source: 'weaver',
+          }
+        );
+      }
+      game.effects.ring(this.x, this.y, {
+        startRadius: this.radius * 0.5,
+        endRadius: 150,
+        life: 0.4,
+        width: 8,
+        color: enr ? '255, 120, 220' : '190, 120, 255',
+      });
+      game.audio.play('nova');
+    }
+    this.state = 'recover';
+    this.stateTimer = 0.5;
+    this.attackCd = this.phase === 2 ? 0.65 : 0.9;
+  }
+
+  startWeaverBlink(game, toPlayer) {
+    const def = this.def;
+    const away = toPlayer + Math.PI + rand(-0.5, 0.5);
+    const dist = def.blinkDistance;
+    const nx = clamp(this.x + Math.cos(away) * dist, BOUNDS.minX + 110, BOUNDS.maxX - 110);
+    const ny = clamp(this.y + Math.sin(away) * dist, BOUNDS.minY + 110, BOUNDS.maxY - 110);
+    game.effects.ring(this.x, this.y, { startRadius: 10, endRadius: 90, life: 0.35, width: 6, color: '190, 120, 255' });
+    game.effects.burst(this.x, this.y, {
+      count: 14,
+      colors: ['#c084fc', '#f0abfc', '#ffffff'],
+      speed: [50, 220],
+      life: [0.25, 0.55],
+      size: [2, 4.5],
+      type: 'ember',
+    });
+    this.x = nx;
+    this.y = ny;
+    game.effects.ring(nx, ny, { startRadius: 10, endRadius: 110, life: 0.4, width: 7, color: '255, 140, 230' });
+    game.effects.burst(nx, ny, {
+      count: 16,
+      colors: ['#c084fc', '#f0abfc', '#ffffff'],
+      speed: [60, 260],
+      life: [0.3, 0.6],
+      size: [2, 5],
+      type: 'spark',
+    });
+    game.audio.play('enemyShoot');
+    this.state = 'recover';
+    this.stateTimer = 0.35;
+    this.blinkCd = this.phase === 2 ? 4.5 : 6;
+  }
+
+  updatePendingWeaver(dt, game) {
+    if (!this.pendingSummons || !this.pendingSummons.length) return;
+    for (let i = this.pendingSummons.length - 1; i >= 0; i--) {
+      const s = this.pendingSummons[i];
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        game.spawnBossAdd(s.type, s.x, s.y);
+        game.effects.ring(s.x, s.y, { startRadius: 8, endRadius: 48, life: 0.35, width: 4, color: '190, 120, 255' });
+        game.effects.burst(s.x, s.y, {
+          count: 10,
+          colors: ['#c084fc', '#f0abfc', '#ffffff'],
+          speed: [40, 190],
+          life: [0.25, 0.55],
+          size: [2, 4],
+          type: 'ember',
+        });
+        game.audio.play('enemyShoot');
+        this.pendingSummons.splice(i, 1);
+      }
+    }
+  }
+
   // ============================================================ ВЛАДЫКА ХАОСА
   updateChaosLord(dt, game) {
-    const p = game.player;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
     this.touchCd = Math.max(0, this.touchCd - dt);
 
     if (this.phase === 1 && this.hp <= this.maxHp * 0.5) {
@@ -560,7 +962,7 @@ export class Boss extends EnemyBase {
 
   executeChaosSlam(game) {
     const def = this.def;
-    const p = game.player;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
     const radius = this.slamRadius;
     this.telegraphing = false;
     game.effects.ring(this.x, this.y, { startRadius: 50, endRadius: radius + 36, life: 0.55, width: 12, color: '220, 120, 255' });
@@ -643,7 +1045,7 @@ export class Boss extends EnemyBase {
     this.attackCd = 1.1;
     this.pendingZones = [];
 
-    const p = game.player;
+    const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
     const px = p.x;
     const py = p.y;
     const placed = [];
@@ -746,7 +1148,7 @@ export class Boss extends EnemyBase {
 
     // Зоны взрыва
     if (this.pendingZones.length) {
-      const p = game.player;
+      const p = typeof game.getTarget === 'function' ? game.getTarget(this) || game.player : game.player;
       for (let i = this.pendingZones.length - 1; i >= 0; i--) {
         const z = this.pendingZones[i];
         z.timer -= dt;

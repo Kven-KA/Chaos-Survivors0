@@ -26,6 +26,11 @@ export function drawHero(ctx, s) {
   const bob = s.moving ? Math.sin(s.movePhase || 0) * 1.6 : Math.sin(time * 2.4) * 0.7;
 
   if (s.classId === 'archer') drawArcher(ctx, s, time, bob);
+  else if (s.classId === 'swordsman') drawSwordsman(ctx, s, time, bob);
+  else if (s.classId === 'mage') drawMage(ctx, s, time, bob);
+  else if (s.classId === 'guardian') drawGuardian(ctx, s, time, bob);
+  else if (s.classId === 'assassin') drawAssassin(ctx, s, time, bob);
+  else if (s.classId === 'support') drawSupport(ctx, s, time, bob);
   else drawSwordsman(ctx, s, time, bob);
 
   // Вспышка урона
@@ -1337,15 +1342,23 @@ export function renderClassPreview(canvas, classId) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const isArcher = classId === 'archer';
-  const accent = isArcher ? '94, 234, 212' : '251, 191, 36';
+  const accents = {
+    archer: { rgb: '94, 234, 212', bg: 'rgba(20, 78, 74, 0.75)', ring: '#5eead4' },
+    swordsman: { rgb: '251, 191, 36', bg: 'rgba(96, 50, 14, 0.7)', ring: '#fbbf24' },
+    mage: { rgb: '192, 132, 252', bg: 'rgba(74, 28, 114, 0.75)', ring: '#c084fc' },
+    guardian: { rgb: '96, 165, 250', bg: 'rgba(22, 48, 104, 0.75)', ring: '#60a5fa' },
+    assassin: { rgb: '244, 114, 182', bg: 'rgba(92, 22, 58, 0.75)', ring: '#f472b6' },
+    support: { rgb: '253, 230, 138', bg: 'rgba(94, 66, 18, 0.72)', ring: '#fde68a' },
+  };
+  const palette = accents[classId] || accents.archer;
+  const accent = palette.rgb;
   const cx = cssW * 0.5;
   const cy = cssH * 0.56;
 
   // Фон
   ctx.clearRect(0, 0, cssW, cssH);
   const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, cssW * 0.62);
-  bg.addColorStop(0, isArcher ? 'rgba(20, 78, 74, 0.75)' : 'rgba(96, 50, 14, 0.7)');
+  bg.addColorStop(0, palette.bg);
   bg.addColorStop(0.6, 'rgba(22, 16, 36, 0.5)');
   bg.addColorStop(1, 'rgba(10, 8, 18, 0)');
   ctx.fillStyle = bg;
@@ -1408,5 +1421,1017 @@ export function renderClassPreview(canvas, classId) {
     hurtFlash: 0,
     iframes: 0,
   });
+  ctx.restore();
+}
+
+// ============================================================================
+//  ГЕРОИ 2.0 — МАГ, ЗАЩИТНИК, УБИЙЦА, ЖРИЦА
+// ============================================================================
+
+function drawMage(ctx, s, time, bob) {
+  ctx.save();
+  ctx.translate(0, bob);
+  // Мантия-шлейф
+  const sway = Math.sin(time * 4.4 + (s.movePhase || 0)) * 3;
+  const robe = ctx.createLinearGradient(-34, 0, 12, 0);
+  robe.addColorStop(0, 'rgba(43, 17, 82, 0.35)');
+  robe.addColorStop(0.45, '#4c1d95');
+  robe.addColorStop(1, '#7c3aed');
+  ctx.fillStyle = robe;
+  ctx.strokeStyle = '#1e1038';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-2, -13);
+  ctx.quadraticCurveTo(-22, -22 + sway, -38, -12 + sway);
+  ctx.quadraticCurveTo(-29, -2 + sway, -40, 6 + sway);
+  ctx.quadraticCurveTo(-26, 10 + sway, -34, 20 + sway);
+  ctx.quadraticCurveTo(-16, 19, -2, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Посох с кристаллом
+  ctx.save();
+  ctx.translate(2, -15);
+  ctx.rotate(-0.35);
+  ctx.strokeStyle = '#4a2f1c';
+  ctx.lineWidth = 3.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(2, 20);
+  ctx.lineTo(10, -26);
+  ctx.stroke();
+  ctx.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const crystal = 0.7 + Math.sin(time * 5) * 0.3;
+  glowCircle(ctx, 13, -34, 17, '192, 132, 252', 0.45 + crystal * 0.35);
+  ctx.restore();
+  ctx.fillStyle = '#e9d5ff';
+  ctx.strokeStyle = '#7c3aed';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(13, -43);
+  ctx.lineTo(19, -34);
+  ctx.lineTo(13, -25);
+  ctx.lineTo(7, -34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Тело
+  const body = ctx.createRadialGradient(-4, -4, 2, 0, 0, 21);
+  body.addColorStop(0, '#8b5cf6');
+  body.addColorStop(0.55, '#5b21b6');
+  body.addColorStop(1, '#2e1065');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#1b0b3b';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 17, 16, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Рунический пояс и наплечники
+  ctx.strokeStyle = '#f0abfc';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 2, 9, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#4c1d95';
+    ctx.strokeStyle = '#1b0b3b';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(-2, side * 13, 8, 5, side * 0.45, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Голова-капюшон
+  ctx.fillStyle = '#3b147a';
+  ctx.strokeStyle = '#17092f';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(1, -12);
+  ctx.quadraticCurveTo(17, -11, 18, 0);
+  ctx.quadraticCurveTo(17, 11, 1, 12);
+  ctx.quadraticCurveTo(5, 0, 1, -12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Глаза
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 9, -4, 6, '216, 180, 254', 0.75);
+  glowCircle(ctx, 9, 4, 6, '216, 180, 254', 0.75);
+  ctx.fillStyle = '#f5e8ff';
+  ctx.beginPath();
+  ctx.arc(10, -4, 2, 0, TAU);
+  ctx.arc(10, 4, 2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Парящая сфера
+  const orbY = Math.sin(time * 3.4) * 3;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 22, orbY, 10, '192, 132, 252', 0.7);
+  ctx.fillStyle = '#f3e8ff';
+  ctx.beginPath();
+  ctx.arc(22, orbY, 3.4, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawGuardian(ctx, s, time, bob) {
+  ctx.save();
+  ctx.translate(0, bob);
+  const breathe = Math.sin(time * 2.8) * 0.8;
+  // Тяжёлый плащ
+  ctx.fillStyle = '#172554';
+  ctx.strokeStyle = '#0b1228';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(-4, -15);
+  ctx.quadraticCurveTo(-24, -20, -32, -10);
+  ctx.lineTo(-29, 0);
+  ctx.lineTo(-35, 10);
+  ctx.quadraticCurveTo(-20, 16, -4, 14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Броня
+  const armor = ctx.createRadialGradient(-4, -4, 2, 0, 0, 23);
+  armor.addColorStop(0, '#93c5fd');
+  armor.addColorStop(0.45, '#3b82f6');
+  armor.addColorStop(1, '#1e3a8a');
+  ctx.fillStyle = armor;
+  ctx.strokeStyle = '#0f1f4a';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 20 + breathe * 0.4, 18 + breathe * 0.4, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Наплечники-плиты
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#60a5fa';
+    ctx.strokeStyle = '#12275c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(-2, side * 16, 10, 7, side * 0.35, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Шлем с гребнем
+  ctx.fillStyle = '#3b82f6';
+  ctx.strokeStyle = '#0f1f4a';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(7, 0, 12, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(2, 9);
+  ctx.lineTo(2, -9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#dbeafe';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(12, 0);
+  ctx.lineTo(17, 0);
+  ctx.stroke();
+  // Глазная щель
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 10, 0, 9, '125, 211, 252', 0.8);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillRect(10, -4, 4, 1.8);
+  ctx.fillRect(10, 2.2, 4, 1.8);
+  ctx.restore();
+  // Башенный щит впереди
+  ctx.save();
+  ctx.translate(19, 2);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.strokeStyle = '#dbeafe';
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.moveTo(0, -19);
+  ctx.quadraticCurveTo(15, -15, 14, 0);
+  ctx.quadraticCurveTo(13, 16, 0, 22);
+  ctx.quadraticCurveTo(-13, 16, -14, 0);
+  ctx.quadraticCurveTo(-15, -15, 0, -19);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#93c5fd';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -12);
+  ctx.lineTo(0, 14);
+  ctx.moveTo(-8, 0);
+  ctx.lineTo(8, 0);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawAssassin(ctx, s, time, bob) {
+  ctx.save();
+  ctx.translate(0, bob);
+  const t = time + (s.movePhase || 0);
+  const sway = Math.sin(t * 6) * 3;
+  // Тёмный рваный плащ
+  const cloak = ctx.createLinearGradient(-36, 0, 6, 0);
+  cloak.addColorStop(0, 'rgba(60, 12, 40, 0.25)');
+  cloak.addColorStop(0.5, '#4a1032');
+  cloak.addColorStop(1, '#9d174d');
+  ctx.fillStyle = cloak;
+  ctx.strokeStyle = '#260718';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-1, -12);
+  ctx.quadraticCurveTo(-21, -22 + sway, -38, -8 + sway);
+  ctx.lineTo(-29, -1 + sway * 0.5);
+  ctx.lineTo(-41, 8 + sway);
+  ctx.lineTo(-26, 10 + sway * 0.5);
+  ctx.lineTo(-34, 20 + sway);
+  ctx.quadraticCurveTo(-14, 17, -1, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Тело
+  const body = ctx.createRadialGradient(-3, -3, 2, 0, 0, 19);
+  body.addColorStop(0, '#f472b6');
+  body.addColorStop(0.45, '#9d174d');
+  body.addColorStop(1, '#3b0a24');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#1c0510';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 16, 14, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Маска
+  ctx.fillStyle = '#1f0614';
+  ctx.strokeStyle = '#fb7185';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(8, 0, 9, 8, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 11, -3.5, 5, '251, 113, 133', 0.8);
+  glowCircle(ctx, 11, 3.5, 5, '251, 113, 133', 0.8);
+  ctx.fillStyle = '#fecdd3';
+  ctx.fillRect(10, -4.5, 4, 1.6);
+  ctx.fillRect(10, 2.9, 4, 1.6);
+  ctx.restore();
+  // Два клинка
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(8, side * 12);
+    ctx.rotate(side * 0.25 + (s.slashProgress >= 0 ? (s.slashProgress - 0.5) * side * 0.8 : 0));
+    ctx.fillStyle = '#fbcfe8';
+    ctx.strokeStyle = '#831843';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -3);
+    ctx.quadraticCurveTo(28, -7, 42, 0);
+    ctx.quadraticCurveTo(26, 5, 0, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawSupport(ctx, s, time, bob) {
+  ctx.save();
+  ctx.translate(0, bob);
+  const t = time;
+  // Сияющий ореол
+  ctx.save();
+  ctx.translate(4, -25 + Math.sin(t * 2.2) * 1.5);
+  ctx.rotate(t * 0.5);
+  ctx.strokeStyle = 'rgba(253, 230, 138, 0.9)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 15, 5, 0, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 2, -6, 34, '253, 230, 138', 0.2 + Math.sin(t * 3) * 0.05);
+  ctx.restore();
+
+  // Светлая мантия
+  const robe = ctx.createLinearGradient(-30, 0, 10, 0);
+  robe.addColorStop(0, 'rgba(120, 86, 24, 0.3)');
+  robe.addColorStop(0.5, '#92400e');
+  robe.addColorStop(1, '#fde68a');
+  ctx.fillStyle = robe;
+  ctx.strokeStyle = '#4a2c0a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-2, -12);
+  ctx.quadraticCurveTo(-20, -20, -32, -8);
+  ctx.quadraticCurveTo(-25, 0, -32, 10);
+  ctx.quadraticCurveTo(-16, 17, -2, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Тело
+  const body = ctx.createRadialGradient(-3, -4, 2, 0, 0, 20);
+  body.addColorStop(0, '#fef3c7');
+  body.addColorStop(0.5, '#fbbf24');
+  body.addColorStop(1, '#92400e');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#4a2c0a';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 17, 15, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Голова и закрытые глаза
+  ctx.fillStyle = '#fde68a';
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(6, 0, 9.5, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(9, -3.2, 2.4, 0.15, Math.PI - 0.15);
+  ctx.arc(9, 3.2, 2.4, 0.15, Math.PI - 0.15);
+  ctx.stroke();
+  // Посох-светильник
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-2, 16);
+  ctx.lineTo(-2, -24);
+  ctx.stroke();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, -2, -29, 15, '253, 224, 71', 0.75);
+  ctx.fillStyle = '#fffbeb';
+  ctx.beginPath();
+  ctx.arc(-2, -29, 4.5, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Круговые руны вокруг
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(253, 230, 138, ${0.35 + Math.sin(t * 4) * 0.12})`;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 8]);
+  ctx.lineDashOffset = -t * 22;
+  ctx.beginPath();
+  ctx.arc(0, 0, 27, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
+// ============================================================================
+//  ВРАГИ 2.0 — Гончая, Громила, Культист, Глашатай, Элита
+// ============================================================================
+
+function drawEnemyStatus(ctx, e, time) {
+  if (e.flash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    glowCircle(ctx, 0, 0, 32, '255, 240, 220', Math.min(0.9, e.flash * 4));
+    ctx.restore();
+  }
+  if (e.stun > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, time * 6, time * 6 + 1.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, time * 6 + Math.PI, time * 6 + Math.PI + 1.4);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+export function drawRunner(ctx, e, time) {
+  const scale = e.radius / 15;
+  const t = time + (e.seed || 0);
+  const wind = e.state === 'windup' ? clamp(1 - e.stateTimer / (e.windupDuration || 0.28), 0, 1) : 0;
+  ctx.save();
+  ctx.rotate(e.facing);
+  ctx.scale(scale, scale);
+  // Шлейф скорости
+  if (e.state === 'lunge') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createLinearGradient(-48, 0, 10, 0);
+    g.addColorStop(0, 'rgba(244, 114, 182, 0)');
+    g.addColorStop(1, 'rgba(244, 114, 182, 0.45)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-48, -7);
+    ctx.lineTo(8, -13);
+    ctx.lineTo(8, 13);
+    ctx.lineTo(-48, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  // Ноги
+  ctx.strokeStyle = '#4a0d2e';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  const gait = Math.sin(t * 18) * 4;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-8, side * 8);
+    ctx.lineTo(-16 + gait * side, side * 15);
+    ctx.moveTo(7, side * 8);
+    ctx.lineTo(14 - gait * side, side * 15);
+    ctx.stroke();
+  }
+  // Тело
+  const body = ctx.createLinearGradient(-20, 0, 20, 0);
+  body.addColorStop(0, '#5b1238');
+  body.addColorStop(0.55, '#be185d');
+  body.addColorStop(1, '#f472b6');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#2a0618';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(-2, 0, 21, 10 + wind * 1.5, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Шипы на спине
+  ctx.fillStyle = '#f9a8d4';
+  for (let i = 0; i < 4; i++) {
+    const px = -14 + i * 7;
+    ctx.beginPath();
+    ctx.moveTo(px - 3, -5);
+    ctx.lineTo(px, -14 - (i === 1 || i === 2 ? 3 : 0));
+    ctx.lineTo(px + 3, -5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Голова с пастью
+  ctx.fillStyle = '#9d174d';
+  ctx.strokeStyle = '#2a0618';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(13, -8);
+  ctx.lineTo(28 + wind * 3, -4);
+  ctx.lineTo(24, 0);
+  ctx.lineTo(29 + wind * 3, 5);
+  ctx.lineTo(13, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fecdd3';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(22 + i * 2, -3 + i * 2);
+    ctx.lineTo(27 + i * 2, -1 + i * 3);
+    ctx.lineTo(21 + i * 2, 1 + i * 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 19, -3, 6, '255, 120, 180', 0.8);
+  ctx.fillStyle = '#ffe4f0';
+  ctx.beginPath();
+  ctx.arc(19, -3, 1.8, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  drawEnemyStatus(ctx, e, t);
+  ctx.restore();
+}
+
+export function drawBrute(ctx, e, time) {
+  const scale = e.radius / 24;
+  const t = time + (e.seed || 0);
+  const wind = e.state === 'windup' ? clamp(1 - e.stateTimer / (e.windupDuration || 0.78), 0, 1) : 0;
+  const slam = e.state === 'slam' ? 1 : 0;
+  ctx.save();
+  ctx.rotate(e.facing);
+  ctx.scale(scale, scale);
+
+  // Телеграф замаха
+  if (e.state === 'windup') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rr = (e.slamRadius || 96) * (0.45 + wind * 0.55);
+    const g = ctx.createRadialGradient(0, 0, rr * 0.2, 0, 0, rr);
+    g.addColorStop(0, 'rgba(249, 115, 22, 0.05)');
+    g.addColorStop(0.75, `rgba(249, 115, 22, ${0.12 + wind * 0.16})`);
+    g.addColorStop(1, `rgba(251, 191, 36, ${0.22 + wind * 0.28})`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rr, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Огромная спина/плечи
+  const body = ctx.createRadialGradient(-6, -7, 3, 0, 0, 29);
+  body.addColorStop(0, wind > 0.4 ? '#fdba74' : '#c2410c');
+  body.addColorStop(0.5, '#7c2d12');
+  body.addColorStop(1, '#2a0c04');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#1c0702';
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.ellipse(-2, 0, 25 + slam * 1.5, 23 + Math.sin(t * 2.5) * 0.8, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Шипы-наплечники
+  ctx.fillStyle = '#431407';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-8, side * 17);
+    ctx.lineTo(-20, side * 30);
+    ctx.lineTo(2, side * 23);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Доспешные пластины
+  ctx.strokeStyle = 'rgba(253, 186, 116, 0.45)';
+  ctx.lineWidth = 2;
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.arc(-5, 0, 12 + i * 5, -1.05, 1.05);
+    ctx.stroke();
+  }
+  // Маленькая голова
+  ctx.fillStyle = '#9a3412';
+  ctx.strokeStyle = '#1c0702';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(13, 0, 10, 9, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Глаза
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 16, -3.5, 6, '251, 146, 60', 0.8);
+  ctx.fillStyle = '#ffedd5';
+  ctx.beginPath();
+  ctx.arc(16, -3.5, 2, 0, TAU);
+  ctx.arc(16, 3.5, 2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Дубина
+  ctx.save();
+  ctx.translate(12, 18);
+  ctx.rotate((wind * -1.1 + slam * 0.9) + 0.3);
+  ctx.strokeStyle = '#3f2412';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(27, 0);
+  ctx.stroke();
+  ctx.fillStyle = '#78350f';
+  ctx.strokeStyle = '#1c0702';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(30, 0, 12, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const a = -1.2 + i * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(30 + Math.cos(a) * 10, Math.sin(a) * 10);
+    ctx.lineTo(30 + Math.cos(a) * 19, Math.sin(a) * 19);
+    ctx.lineTo(30 + Math.cos(a + 0.18) * 10, Math.sin(a + 0.18) * 10);
+    ctx.closePath();
+    ctx.fillStyle = '#fdba74';
+    ctx.fill();
+  }
+  ctx.restore();
+  drawEnemyStatus(ctx, e, t);
+  ctx.restore();
+}
+
+export function drawCaster(ctx, e, time) {
+  const scale = e.radius / 16;
+  const t = time + (e.seed || 0);
+  const wind = e.state === 'windup' ? clamp(1 - e.stateTimer / (e.windupDuration || 0.7), 0, 1) : 0;
+  ctx.save();
+  ctx.rotate(e.facing);
+  ctx.scale(scale, scale);
+  // Прицельная линия
+  if (e.state === 'windup') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.12 + wind * 0.38})`;
+    ctx.lineWidth = 1.6 + wind * 1.6;
+    ctx.setLineDash([8, 10]);
+    ctx.lineDashOffset = -time * 70;
+    ctx.beginPath();
+    ctx.moveTo(16, 0);
+    ctx.lineTo(e.preferredRange || 360, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Тёмная мантия
+  ctx.fillStyle = '#0c2d57';
+  ctx.strokeStyle = '#05152b';
+  ctx.lineWidth = 2;
+  const sway = Math.sin(t * 4) * 2.5;
+  ctx.beginPath();
+  ctx.moveTo(2, -11);
+  ctx.quadraticCurveTo(-16, -18, -24, -6 + sway);
+  ctx.lineTo(-18, 0 + sway * 0.4);
+  ctx.lineTo(-24, 9 + sway);
+  ctx.quadraticCurveTo(-8, 14, 4, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Тело
+  const body = ctx.createRadialGradient(-2, -2, 2, 0, 0, 17);
+  body.addColorStop(0, '#38bdf8');
+  body.addColorStop(0.5, '#1d4ed8');
+  body.addColorStop(1, '#0b1f4d');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#061332';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 14, 13, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Капюшон
+  ctx.fillStyle = '#12356f';
+  ctx.strokeStyle = '#061332';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.quadraticCurveTo(15, -9, 15, 0);
+  ctx.quadraticCurveTo(15, 9, 0, 10);
+  ctx.quadraticCurveTo(5, 0, 0, -10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Светящиеся глаза
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 8, -3.5, 5, '125, 211, 252', 0.85);
+  glowCircle(ctx, 8, 3.5, 5, '125, 211, 252', 0.85);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(9, -3.5, 1.7, 0, TAU);
+  ctx.arc(9, 3.5, 1.7, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Сфера заклинания
+  const orbR = 4 + wind * 7;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 20, 10, orbR * 2.4, '56, 189, 248', 0.35 + wind * 0.45);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(20, 10, orbR * 0.65, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  drawEnemyStatus(ctx, e, t);
+  ctx.restore();
+}
+
+export function drawSupportEnemy(ctx, e, time) {
+  const scale = e.radius / 18;
+  const t = time + (e.seed || 0);
+  const wind = e.state === 'windup' ? clamp(1 - e.stateTimer / (e.windupDuration || 0.5), 0, 1) : 0;
+  ctx.save();
+  ctx.rotate(e.facing);
+  ctx.scale(scale, scale);
+  // Аура поддержки
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const pulse = 0.5 + Math.sin(t * 5) * 0.5;
+  glowCircle(ctx, 0, 0, 42 + pulse * 8, '250, 204, 21', 0.16 + pulse * 0.12 + wind * 0.15);
+  ctx.restore();
+  // Парящий плащ
+  ctx.fillStyle = '#713f12';
+  ctx.strokeStyle = '#2c1803';
+  ctx.lineWidth = 2;
+  const sway = Math.sin(t * 3.8) * 3;
+  ctx.beginPath();
+  ctx.moveTo(4, -10);
+  ctx.quadraticCurveTo(-13, -16, -22, -5 + sway);
+  ctx.lineTo(-15, 0);
+  ctx.lineTo(-21, 8 + sway);
+  ctx.quadraticCurveTo(-6, 12, 5, 9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Тело
+  const body = ctx.createRadialGradient(-2, -3, 2, 0, 0, 18);
+  body.addColorStop(0, '#fef08a');
+  body.addColorStop(0.5, '#eab308');
+  body.addColorStop(1, '#713f12');
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#3b2106';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 15, 13, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Маска-лицо
+  ctx.fillStyle = '#422006';
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(6, 0, 8, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 9, 0, 8, '253, 224, 71', 0.75);
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(9, -3, 1.6, 0, TAU);
+  ctx.arc(9, 3, 1.6, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Знамя-глашатай
+  ctx.strokeStyle = '#3f2412';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(-2, 14);
+  ctx.lineTo(-2, -28);
+  ctx.stroke();
+  ctx.fillStyle = wind > 0.4 ? '#fef08a' : '#facc15';
+  ctx.strokeStyle = '#713f12';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-2, -28);
+  ctx.lineTo(16, -23 + Math.sin(t * 8) * 2);
+  ctx.lineTo(8, -18);
+  ctx.lineTo(16, -13 + Math.sin(t * 8 + 1) * 2);
+  ctx.lineTo(-2, -17);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  drawEnemyStatus(ctx, e, t);
+  ctx.restore();
+}
+
+export function drawElite(ctx, e, time) {
+  const scale = e.radius / 29;
+  const t = time + (e.seed || 0);
+  const wind = e.state === 'windup' ? clamp(1 - e.stateTimer / (e.windupDuration || 0.62), 0, 1) : 0;
+  ctx.save();
+  ctx.rotate(e.facing);
+  ctx.scale(scale, scale);
+
+  // Тёмная аура
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const pulse = 0.5 + Math.sin(t * 4.5) * 0.5;
+  glowCircle(ctx, 0, 0, 52 + pulse * 9, '239, 68, 68', 0.22 + pulse * 0.12 + wind * 0.15);
+  ctx.restore();
+
+  // Радиальный телеграф
+  if (e.state === 'windup' && e.attackMode === 'radial') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(248, 113, 113, ${0.22 + wind * 0.45})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 10]);
+    ctx.lineDashOffset = -t * 40;
+    ctx.beginPath();
+    ctx.arc(0, 0, (e.slamRadius || 126) * (0.5 + wind * 0.5), 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Плащ-крылья
+  ctx.fillStyle = '#1f0a0a';
+  ctx.strokeStyle = '#080202';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(-4, -18);
+  ctx.quadraticCurveTo(-26, -34, -42, -16);
+  ctx.lineTo(-28, -5);
+  ctx.lineTo(-40, 8);
+  ctx.lineTo(-24, 12);
+  ctx.lineTo(-30, 28);
+  ctx.quadraticCurveTo(-12, 22, -2, 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Массивная броня
+  const armor = ctx.createRadialGradient(-4, -4, 3, 0, 0, 27);
+  armor.addColorStop(0, '#f87171');
+  armor.addColorStop(0.4, '#991b1b');
+  armor.addColorStop(1, '#2a0606');
+  ctx.fillStyle = armor;
+  ctx.strokeStyle = '#160202';
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 24, 23, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  // Шипастые наплечники
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#450a0a';
+    ctx.strokeStyle = '#fca5a5';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-5, side * 18);
+    ctx.lineTo(-16, side * 31);
+    ctx.lineTo(8, side * 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Рогатый шлем
+  ctx.fillStyle = '#7f1d1d';
+  ctx.strokeStyle = '#160202';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(9, 0, 12, 11, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fecaca';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(5, side * 8);
+    ctx.quadraticCurveTo(12, side * 24, 20, side * 27);
+    ctx.quadraticCurveTo(15, side * 17, 14, side * 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Пылающие глаза
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 14, -4, 7, '248, 113, 113', 0.9);
+  glowCircle(ctx, 14, 4, 7, '248, 113, 113', 0.9);
+  ctx.fillStyle = '#fff1f2';
+  ctx.beginPath();
+  ctx.arc(15, -4, 2.2, 0, TAU);
+  ctx.arc(15, 4, 2.2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // Руун-клинок
+  ctx.save();
+  ctx.translate(10, 16);
+  ctx.rotate(-0.5 + wind * -0.8);
+  ctx.fillStyle = '#fee2e2';
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -4);
+  ctx.quadraticCurveTo(34, -7, 46, 0);
+  ctx.quadraticCurveTo(30, 5, 0, 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  drawEnemyStatus(ctx, e, t);
+  ctx.restore();
+}
+
+// ============================================================================
+//  БОСС 2.0 — Ткач Бездны
+// ============================================================================
+
+export function drawWeaver(ctx, b, time) {
+  const phase2 = b.phase >= 2;
+  const t = time + (b.seed || 0);
+  const pulse = 0.5 + Math.sin(t * (phase2 ? 6 : 3.5)) * 0.5;
+  const wind = b.telegraphing ? 1 : 0;
+  const accent = phase2 ? '244, 63, 94' : '168, 85, 247';
+  ctx.save();
+  ctx.rotate(b.facing || 0);
+
+  // Паучья аура
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowCircle(ctx, 0, 0, 88 + pulse * 12, accent, 0.2 + pulse * 0.12 + wind * 0.12);
+  ctx.restore();
+
+  // Восемь суставчатых лап
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    const side = i < 4 ? -1 : 1;
+    const idx = i % 4;
+    const baseX = -20 + idx * 14;
+    const baseY = side * 26;
+    const swing = Math.sin(t * (phase2 ? 7 : 4.5) + i * 1.3) * 8;
+    const midX = baseX - 18 + idx * 6;
+    const midY = side * (54 + idx * 3) + swing;
+    const tipX = baseX + 8 + idx * 10;
+    const tipY = side * (82 + idx * 5) - swing * 0.5;
+    ctx.strokeStyle = '#2e1065';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(midX, midY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+    ctx.strokeStyle = phase2 ? '#fb7185' : '#c084fc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(midX, midY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+  }
+
+  // Брюшко с узором паутины
+  const abdomen = ctx.createRadialGradient(-32, -8, 4, -30, 0, 42);
+  abdomen.addColorStop(0, phase2 ? '#fb7185' : '#d8b4fe');
+  abdomen.addColorStop(0.5, phase2 ? '#9f1239' : '#7e22ce');
+  abdomen.addColorStop(1, '#2e1065');
+  ctx.fillStyle = abdomen;
+  ctx.strokeStyle = '#1e0b3a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(-28, 0, 38, 32 + Math.sin(t * 3) * 1.5, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = phase2 ? 'rgba(254, 205, 211, 0.5)' : 'rgba(216, 180, 254, 0.5)';
+  ctx.lineWidth = 1.6;
+  for (let r = 0; r < 3; r++) {
+    ctx.beginPath();
+    ctx.ellipse(-28, 0, 12 + r * 8, 10 + r * 7, 0, 0, TAU);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU;
+    ctx.beginPath();
+    ctx.moveTo(-28 + Math.cos(a) * 8, Math.sin(a) * 7);
+    ctx.lineTo(-28 + Math.cos(a) * 34, Math.sin(a) * 28);
+    ctx.stroke();
+  }
+
+  // Головогрудь
+  const thorax = ctx.createRadialGradient(12, -4, 3, 14, 0, 28);
+  thorax.addColorStop(0, phase2 ? '#fda4af' : '#e9d5ff');
+  thorax.addColorStop(0.55, phase2 ? '#be123c' : '#9333ea');
+  thorax.addColorStop(1, '#3b0764');
+  ctx.fillStyle = thorax;
+  ctx.strokeStyle = '#1e0b3a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(16, 0, 27, 24, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+
+  // Коронованные мандибулы
+  ctx.fillStyle = '#f5d0fe';
+  ctx.strokeStyle = '#3b0764';
+  ctx.lineWidth = 2;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(30, side * 8);
+    ctx.quadraticCurveTo(58 + wind * 6, side * 16, 62 + wind * 8, side * 4);
+    ctx.quadraticCurveTo(46, side * 10, 34, side * 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Множество глаз
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    const ex = 27 - row * 8;
+    const ey = side * (5 + row * 4);
+    glowCircle(ctx, ex, ey, 8, accent, 0.8);
+    ctx.fillStyle = '#fff1f2';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 2.1, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Паутина вокруг при замахе
+  if (wind) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(${accent}, 0.45)`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 10]);
+    ctx.lineDashOffset = -t * 60;
+    ctx.beginPath();
+    ctx.arc(0, 0, (b.def?.webLength || 520) * 0.35, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }

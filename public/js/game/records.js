@@ -2,6 +2,7 @@
 
 export const CLASSIC_RECORDS_KEY = 'chaos-survivors-records';
 export const ENDLESS_RECORDS_KEY = 'chaos-survivors-endless-records';
+export const CHAOS_RECORDS_KEY = 'chaos-survivors-chaos-records';
 
 export function defaultClassicRecords() {
   return { victories: 0, bestTime: null };
@@ -27,6 +28,29 @@ export function normalizeEndlessRecords(raw) {
     maxLevel: Math.floor(num(r.maxLevel)),
     maxTime: num(r.maxTime),
     maxKills: Math.floor(num(r.maxKills)),
+  };
+}
+
+export function defaultChaosRecords() {
+  return { eventsSurvived: 0, bestWave: 0 };
+}
+
+export function normalizeChaosRecords(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  return {
+    eventsSurvived: num(r.eventsSurvived),
+    bestWave: num(r.bestWave),
+  };
+}
+
+export function updateChaosRecords(records, stats = {}) {
+  const base = normalizeChaosRecords(records);
+  const events = Number.isFinite(stats.eventsSurvived) ? Math.max(0, Math.floor(stats.eventsSurvived)) : 0;
+  const wave = Number.isFinite(stats.wave) ? Math.max(0, Math.floor(stats.wave)) : 0;
+  return {
+    eventsSurvived: Math.max(base.eventsSurvived, events),
+    bestWave: Math.max(base.bestWave, wave),
   };
 }
 
@@ -76,6 +100,14 @@ export function loadEndlessRecords(storage) {
 
 export function saveEndlessRecords(records, storage) {
   return save(ENDLESS_RECORDS_KEY, normalizeEndlessRecords(records), storage);
+}
+
+export function loadChaosRecords(storage) {
+  return load(CHAOS_RECORDS_KEY, normalizeChaosRecords, defaultChaosRecords, storage);
+}
+
+export function saveChaosRecords(records, storage) {
+  return save(CHAOS_RECORDS_KEY, normalizeChaosRecords(records), storage);
 }
 
 // Обновляет рекорды Endless по статистике забега. Возвращает новые записи и флаги рекордов.
