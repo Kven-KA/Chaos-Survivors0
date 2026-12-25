@@ -163,6 +163,16 @@ export class NetworkClient {
         if (!payload || typeof payload !== 'object') return;
         this._emit('playerLeft', payload);
       });
+
+      socket.on('director:update', (payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        this._emit('directorUpdate', payload);
+      });
+
+      socket.on('director:result', (payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        this._emit('directorResult', payload);
+      });
     }).finally(() => {
       this.connecting = null;
     });
@@ -206,9 +216,9 @@ export class NetworkClient {
     });
   }
 
-  async createRoom({ name, classId, mode } = {}) {
+  async createRoom({ name, classId, mode, endless } = {}) {
     await this.connect();
-    const res = await this._ack('room:create', { name, classId, mode });
+    const res = await this._ack('room:create', { name, classId, mode, endless: !!endless });
     this.room = res.room;
     this._emit('room', { room: this.room, reason: 'create' });
     return res.room;
@@ -258,10 +268,34 @@ export class NetworkClient {
     return this.room;
   }
 
+  async setEndless(endless) {
+    const res = await this._ack('room:endless', { endless: !!endless });
+    this.room = res.room;
+    this._emit('room', { room: this.room, reason: 'endless' });
+    return this.room;
+  }
+
   async startGame() {
     const res = await this._ack('room:start', {});
     if (res.room) this.room = res.room;
-    return res.room;
+    return res;
+  }
+
+  // AI Chaos Director (только Chaos Mode + Endless).
+  async startDirector({ mode = 'chaos', endless = true, name = 'Выживший' } = {}) {
+    await this.connect();
+    const res = await this._ack('director:start', { mode, endless: !!endless, name });
+    return res.run;
+  }
+
+  async submitDirectorIdea(runId, prompt) {
+    const res = await this._ack('director:submit', { runId, prompt });
+    return res.run;
+  }
+
+  async getDirectorState(runId) {
+    const res = await this._ack('director:state', { runId });
+    return res;
   }
 
   // Используется Game как сессия/транспорт.

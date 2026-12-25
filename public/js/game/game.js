@@ -12,6 +12,7 @@ import { resetEnemyIds } from '../entities/enemyBase.js';
 import { CLASSES, normalizeMode } from '../entities/classes.js';
 import { CombatSystem } from './combat.js';
 import { ChaosManager } from './chaos.js';
+import { isDirectorMode, sanitizeDirectorPrompt, buildFallbackResult } from './director.js';
 import { WaveManager, WAVES, getWaveBannerTitles, FINAL_WAVE } from './waves.js';
 import { rollUpgradeChoices, getUpgradeSummary } from './upgrades.js';
 import {
@@ -28,6 +29,10 @@ import { Effects } from '../render/effects.js';
 import { Renderer } from '../render/renderer.js';
 import { UI } from '../ui/ui.js';
 import { NetworkClient } from '../net/socketClient.js';
+
+function isEndlessState(game) {
+  return game.mode === 'endless' || (game.mode === 'chaos' && game.endless === true);
+}
 
 export class Game {
   constructor(canvas) {
@@ -69,7 +74,11 @@ export class Game {
 
     this.state = 'menu';
     this.mode = 'classic';
+    this.endless = false;
     this.classId = 'archer';
+    this.director = { runId: null, state: null, result: null, error: null, submitted: false };
+    this._directorActive = false;
+    this._directorToken = 0;
     this.mageSpec = null;
     this.player = null;
     this.enemies = [];
@@ -237,11 +246,32 @@ export class Game {
     this.ambientTimer = 0;
     this.chaosEventsSurvived = 0;
     this.mageSpec = null;
+    this._directorActive = false;
+    this._directorToken = (this._directorToken || 0) + 1;
+    this.director = { runId: null, state: null, result: null, error: null, submitted: false };
+    this.ui?.hideDirectorPrompt?.(true);
   }
 
   setMode(mode) {
     this.mode = normalizeMode(mode);
+    if (this.mode !== 'chaos') this.endless = false;
     if (this.ui) this.ui.updateModeSelection(this.mode);
+  }
+
+  // Endless-флаг поверх Chaos Mode (AI Chaos Director). Для остальных режимов
+  // игнорируется, чтобы не менять Classic и обычный Endless.
+  setEndless(value) {
+    this.endless = !!value && this.mode === 'chaos';
+    if (this.ui) this.ui.updateModeSelection(this.mode);
+    return this.endless;
+  }
+
+  isDirectorRun() {
+    return isDirectorMode(this.mode, this.endless);
+  }
+
+  isEndlessRun() {
+    return isEndlessState(this);
   }
 
   startRun(classId, mode = this.mode, opts = {}) {
@@ -276,13 +306,23 @@ export class Game {
     this._camInit = false;
     this._camSnap = true;
 
-    this.state = 'playing';
     this.ui.showScreen(null);
     this.ui.setHudVisible(true);
     this.ui.hidePause();
     this.ui.hideUpgrade();
     this.ui.hideNetworkResult?.();
     this.ui.updateClassTheme(classId);
+
+    if (this.isDirectorRun() && !opts.noDirector) {
+      // Solo Chaos Mode + Endless: идея игрока уходит на сервер, бой стартует
+      // после канонического результата Director (или fallback).
+      this.chaos.setProvider(null);
+      this.state = 'director';
+      this.startSoloDirector();
+      return;
+    }
+
+    this.state = 'playing';
     if (this.mode === 'chaos' && this.chaosProvider) {
       this.chaos.setProvider((ctx) => this.chaosProvider(ctx, this));
     }
@@ -322,7 +362,7 @@ export class Game {
   }
 
   toMenu() {
-    if (this.mode === 'endless' && this.player) this.recordEndlessRun();
+    if (isEndlessState(this) && this.player) this.recordEndlessRun();
     this.disconnectNetwork?.();
     this.isNetGuest = false;
     this.net = null;
@@ -435,7 +475,7 @@ export class Game {
 
   // ============================================================ ВОЛНЫ
   startWave(n) {
-    const def = this.waves.startWave(n, this.mode === 'endless');
+    const def = this.waves.startWave(n, isEndlessState(this));
     this.wave = n;
     this.nextAction = null;
     this.postWaveTimer = 0;
@@ -456,9 +496,9 @@ export class Game {
 
   onWaveCleared(wave) {
     this.waves.stop();
-    if (this.mode === 'endless') this.recordEndlessRun();
+    if (isEndlessState(this)) this.recordEndlessRun();
 
-    if (this.mode !== 'endless' && wave >= FINAL_WAVE) {
+    if (!isEndlessState(this) && wave >= FINAL_WAVE) {
       this.scheduleVictory();
       return;
     }
@@ -655,7 +695,7 @@ export class Game {
 
   onPlayerDeath() {
     if (this.state !== 'playing') return;
-    if (this.mode === 'endless') this.recordEndlessRun();
+    if (isEndlessState(this)) this.recordEndlessRun();
     this.state = 'defeat';
     this.defeatTimer = 1.05;
     this.defeatShown = false;
@@ -681,7 +721,7 @@ export class Game {
   }
 
   onLevelUp() {
-    if (this.mode === 'endless' && this.player) {
+    if (isEndlessState(this) && this.player) {
       const level = this.player.level;
       const prev = Math.max(1, this._lastKnownLevel || 1);
       if (Number.isFinite(level) && level > prev) {
@@ -1122,7 +1162,7 @@ export class Game {
       if (enemy.clearOwnTelegraphs) enemy.clearOwnTelegraphs(this);
       this.boss = null;
 
-      if (enemy.bossId === 'chaoslord' && this.mode !== 'endless') {
+      if (enemy.bossId === 'chaoslord' && !isEndlessState(this)) {
         this.scheduleVictory();
       }
     } else {
@@ -1306,8 +1346,19 @@ export class Game {
     nc.on('gameStart', (payload) => {
       const room = payload?.room || nc.room;
       if (!room || !Array.isArray(room.players)) return;
-      if (nc.id && room.hostId === nc.id) this.startNetworkHost(room, nc);
-      else this.startNetworkGuest(room, nc);
+      if (nc.id && room.hostId === nc.id) this.startNetworkHost(room, nc, payload?.director || null);
+      else this.startNetworkGuest(room, nc, payload?.director || null);
+    });
+
+    nc.on('directorUpdate', (payload) => this.handleDirectorUpdate(payload));
+    nc.on('directorResult', (payload) => this.handleDirectorResult(payload));
+
+    nc.on('connection', (info) => {
+      if (info?.connected === false && this.state === 'director' && this._directorActive && !this.net) {
+        // Solo-забег Director не должен зависать на экране ввода при обрыве
+        // связи: сразу переходим к детерминированному локальному fallback.
+        this.directorLocalFallback('network_unavailable', this._directorToken);
+      }
     });
 
     nc.on('result', (payload) => {
@@ -1331,7 +1382,10 @@ export class Game {
       if (!info) return;
       const reason = info.reason;
       if (reason === 'disconnected' || reason === 'reconnect') {
-        if (this.net && (this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade')) {
+        if (
+          this.net &&
+          (this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade' || this.state === 'director')
+        ) {
           this.handleNetworkAbort({
             reason: reason === 'reconnect' ? 'reconnect' : 'disconnected',
             message:
@@ -1364,9 +1418,132 @@ export class Game {
     }
   }
 
-  startNetworkHost(room, session) {
+  // ============================================================ AI CHAOS DIRECTOR
+  async startSoloDirector() {
+    const token = this._directorToken;
+    const nc = this.netClient;
+    this.director = {
+      runId: null,
+      state: { state: 'connecting', participants: [], promptMaxLength: 500, waitMs: 12000 },
+      result: null,
+      error: null,
+      submitted: false,
+    };
+    this.ui.showDirectorPrompt?.(this.director.state, { solo: true, connecting: true });
+    if (!nc || typeof nc.startDirector !== 'function' || !nc.available) {
+      this.directorLocalFallback('network_unavailable', token);
+      return;
+    }
+    try {
+      const run = await nc.startDirector({ mode: 'chaos', endless: true, name: 'Выживший' });
+      if (token !== this._directorToken || this.state !== 'director') return;
+      this.director.runId = run.runId;
+      this.director.state = run;
+      this._directorActive = true;
+      this.ui.updateDirectorPrompt?.(run, { isHost: true });
+    } catch (err) {
+      if (token !== this._directorToken) return;
+      this.directorLocalFallback(err?.code || 'network_unavailable', token);
+    }
+  }
+
+  handleDirectorUpdate(payload) {
+    const run = payload?.run;
+    if (!run || !this.director.runId || payload.runId !== this.director.runId) return;
+    this.director.state = run;
+    this.ui.updateDirectorPrompt?.(run, {});
+  }
+
+  handleDirectorResult(payload) {
+    const result = payload?.result;
+    if (!result || !payload.runId || payload.runId !== this.director.runId) return;
+    if (this.director.result && this.director.result.runId === payload.runId) return;
+    this.director.result = result;
+    this.director.state = {
+      ...(this.director.state || {}),
+      runId: this.director.runId,
+      state: result.aiGenerated ? 'ready' : 'fallback',
+      result,
+    };
+    this._directorActive = false;
+    this.chaos.setProvider?.(null);
+    const ev = this.chaos.setDirectorResult?.(result) || null;
+    this.ui.hideDirectorPrompt?.(false);
+    this.ui.onDirectorResult?.(result, ev);
+    if (this.state === 'director') {
+      this.state = 'playing';
+      this.input.reset();
+      if (!this.isNetGuest) this.startWave(1);
+      this.ui.showBanner?.(
+        result.aiGenerated ? 'AI CHAOS DIRECTOR' : 'ЗАПАСНОЙ ХАОС',
+        `${result.title}: ${result.description}`,
+        'chaos'
+      );
+    }
+  }
+
+  async submitDirectorPrompt(raw) {
+    if (this.director.result) return { ok: false, error: 'run_processed', message: 'Забег уже обработан' };
+    if (!this.director.runId) return { ok: false, error: 'no_run', message: 'Забег ещё не готов' };
+    if (this.director.submitted) return { ok: false, error: 'already_submitted', message: 'Идея уже отправлена' };
+    const clean = sanitizeDirectorPrompt(raw);
+    if (!clean.ok) {
+      const messages = {
+        bad_prompt: 'Идея должна быть текстом',
+        prompt_empty: 'Введите идею для Хаоса',
+        prompt_too_long: 'Идея слишком длинная (максимум 500 символов)',
+        prompt_control_chars: 'Идея содержит недопустимые символы',
+        prompt_rejected: 'Идея содержит подозрительные инструкции или разметку',
+      };
+      return { ok: false, error: clean.error, message: messages[clean.error] || 'Некорректная идея' };
+    }
+    const nc = this.netClient;
+    if (!nc || typeof nc.submitDirectorIdea !== 'function') {
+      return { ok: false, error: 'network_unavailable', message: 'Нет связи с сервером' };
+    }
+    try {
+      const updated = await nc.submitDirectorIdea(this.director.runId, clean.prompt);
+      if (!updated || updated.runId !== this.director.runId) return { ok: true, stale: true };
+      this.director.state = updated;
+      this.director.submitted = true;
+      this.ui.updateDirectorPrompt?.(updated, { submitted: true });
+      return { ok: true };
+    } catch (err) {
+      if (err?.code === 'already_submitted') this.director.submitted = true;
+      return {
+        ok: false,
+        error: err?.code || 'submit_failed',
+        message: err?.message || 'Не удалось отправить идею',
+      };
+    }
+  }
+
+  directorLocalFallback(reason, token) {
+    if (token !== undefined && token !== this._directorToken) return;
+    const raw = this.ui?.getDirectorPrompt?.() || '';
+    const clean = sanitizeDirectorPrompt(raw);
+    const result = buildFallbackResult(clean.ok ? [clean.prompt] : [], reason || 'network_unavailable');
+    result.runId = `local_${Date.now().toString(36)}`;
+    this.director.runId = result.runId;
+    this.director.result = result;
+    this.director.error = reason || 'network_unavailable';
+    this._directorActive = false;
+    this.chaos.setProvider?.(null);
+    const ev = this.chaos.setDirectorResult?.(result) || null;
+    this.ui.hideDirectorPrompt?.(true);
+    this.ui.onDirectorResult?.(result, ev);
+    this.ui.showBanner?.('ЗАПАСНОЙ ХАОС', `${result.title}: ${result.description}`, 'chaos');
+    if (this.state === 'director') {
+      this.state = 'playing';
+      this.input.reset();
+      if (!this.isNetGuest) this.startWave(Math.max(1, this.wave || 1));
+    }
+  }
+
+  startNetworkHost(room, session, directorRun = null) {
     const me = room.players.find((p) => p.id === session.id) || room.players[0];
     const mode = normalizeMode(room.mode);
+    const directorMode = isDirectorMode(mode, room.endless);
     const classId = CLASSES[me?.classId] ? me.classId : 'archer';
     this.mode = mode;
     this.classId = classId;
@@ -1412,22 +1589,39 @@ export class Game {
     this.input.reset();
     this._camInit = false;
     this._camSnap = true;
-    this.state = 'playing';
+    this.endless = !!room.endless && mode === 'chaos';
     this.ui.showScreen(null);
     this.ui.setHudVisible(true);
     this.ui.hidePause();
     this.ui.hideUpgrade();
     this.ui.hideNetworkResult?.();
     this.ui.updateClassTheme(this.player.classId);
+    if (directorMode) {
+      this.chaos.setProvider(null);
+      this._directorActive = true;
+      if (directorRun?.runId) {
+        this.director.runId = directorRun.runId;
+        this.director.state = directorRun;
+        this.state = 'director';
+        this.ui.showDirectorPrompt?.(directorRun, { isHost: true });
+      } else {
+        // Сервер не прислал run (несовместимая версия) — не блокируем бой.
+        this.state = 'playing';
+        this.startWave(1);
+      }
+      return;
+    }
+    this.state = 'playing';
     if (mode === 'chaos' && this.chaosProvider) {
       this.chaos.setProvider((ctx) => this.chaosProvider(ctx, this));
     }
     this.startWave(1);
   }
 
-  startNetworkGuest(room, session) {
+  startNetworkGuest(room, session, directorRun = null) {
     const me = room.players.find((p) => p.id === session.id);
     const mode = normalizeMode(room.mode);
+    const directorMode = isDirectorMode(mode, room.endless);
     const classId = CLASSES[me?.classId] ? me.classId : 'archer';
     this.mode = mode;
     this.classId = classId;
@@ -1444,13 +1638,27 @@ export class Game {
     this.wave = 1;
     this.audio.unlock();
     this.input.reset();
-    this.state = 'playing';
+    this.endless = !!room.endless && mode === 'chaos';
     this.ui.showScreen(null);
     this.ui.setHudVisible(true);
     this.ui.hidePause();
     this.ui.hideUpgrade();
     this.ui.hideNetworkResult?.();
     this.ui.updateClassTheme(classId);
+    if (directorMode) {
+      this._directorActive = true;
+      if (directorRun?.runId) {
+        this.director.runId = directorRun.runId;
+        this.director.state = directorRun;
+        this.state = 'director';
+        this.ui.showDirectorPrompt?.(directorRun, { isHost: false });
+      } else {
+        this.state = 'playing';
+        this.ui.showBanner('СЕТЕВАЯ ИГРА', 'Вы подключились к комнате. Удачи!', 'wave');
+      }
+      return;
+    }
+    this.state = 'playing';
     this.ui.showBanner('СЕТЕВАЯ ИГРА', 'Вы подключились к комнате. Удачи!', 'wave');
   }
 
@@ -1769,10 +1977,13 @@ export class Game {
 
   // Обновление состава комнаты (например, гость отключился).
   handleNetworkAbort(payload = {}) {
-    const wasPlaying = this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade';
+    const wasPlaying =
+      this.state === 'playing' || this.state === 'paused' || this.state === 'upgrade' || this.state === 'director';
     this.net = null;
     this.isNetGuest = false;
     this.input.reset();
+    this._directorActive = false;
+    this.ui.hideDirectorPrompt?.(true);
     if (wasPlaying) this.resetRun();
     this.state = 'lobby';
     if (payload.result) {

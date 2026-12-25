@@ -131,6 +131,10 @@
             <span class="mode-desc">Случайные события и хаос</span>
           </button>
         </div>
+        <label class="director-toggle hidden" id="chaos-endless-wrap" for="chaos-endless-toggle">
+          <input type="checkbox" id="chaos-endless-toggle" />
+          <span><b>+ Endless Mode</b> — AI Chaos Director: каждая идея игрока обрабатывается один раз на сервере</span>
+        </label>
 
         <div class="menu-actions">
           <button class="btn btn-primary btn-lg" id="btn-play" type="button">
@@ -437,6 +441,10 @@
             <option value="assassin">Убийца</option>
             <option value="support">Жрица</option>
           </select>
+          <label class="director-toggle hidden" id="lobby-endless-wrap" for="lobby-endless-toggle">
+            <input type="checkbox" id="lobby-endless-toggle" />
+            <span>Chaos + Endless · AI Chaos Director</span>
+          </label>
           <div class="lobby-actions">
             <button class="btn btn-ghost" id="btn-lobby-ready" type="button" disabled>Готов</button>
             <button class="btn btn-primary" id="btn-lobby-start" type="button" disabled><span class="btn-text">Начать бой</span></button>
@@ -491,6 +499,7 @@
               <li>Опыт с врагов повышает уровень и немного укрепляет здоровье.</li>
               <li><b>Endless Mode</b>: волны не заканчиваются после 15-й, боссы каждые 5 волн, улучшения за уровни.</li>
               <li><b>Chaos Mode</b>: случайные события-модификаторы с предвестником. Следите за телеграфами и используйте эффекты себе на пользу.</li>
+              <li><b>Chaos Mode + Endless Mode</b>: AI Chaos Director собирает по одной идее от каждого участника (до 500 символов), смешивает совместимые и балансирует противоречия. Если ИИ недоступен, включается честный запасной сценарий Хаоса.</li>
             </ul>
           </div>
           <div class="help-block">
@@ -595,6 +604,36 @@
           <button class="btn btn-primary" id="btn-net-result-lobby" type="button"><span class="btn-text">Вернуться в лобби</span></button>
           <button class="btn btn-ghost" id="btn-net-result-menu" type="button">В главное меню</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ============================================================ AI CHAOS DIRECTOR -->
+    <div id="director-result" class="director-result hidden" role="status" aria-live="polite">
+      <div class="director-result-head">
+        <span class="director-badge" id="director-result-badge">Хаос</span>
+        <button class="director-result-close" id="btn-director-result-close" type="button" aria-label="Закрыть сводку">✕</button>
+      </div>
+      <div class="director-result-title" id="director-result-title"></div>
+      <div class="director-result-desc" id="director-result-desc"></div>
+      <div class="director-result-effects" id="director-result-effects"></div>
+      <ul class="director-result-mix" id="director-result-mix"></ul>
+    </div>
+
+    <div id="ov-director" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="director-title">
+      <div class="panel director-panel">
+        <div class="eyebrow">AI Chaos Director · Chaos Mode + Endless</div>
+        <h2 class="screen-title small" id="director-title">Предложите хаос</h2>
+        <p class="screen-sub" id="director-sub">Одна неизменяемая идея на игрока. Когда все отправят идеи (или истечёт таймер), сервер один раз соберёт общий Chaos-сценарий.</p>
+        <div class="director-participants" id="director-participants"></div>
+        <div id="director-form">
+          <textarea id="director-prompt-input" class="director-input" maxlength="500" rows="3" placeholder="Например: метеоритный дождь и быстрые враги, но больше опыта"></textarea>
+          <div class="director-input-row">
+            <span class="director-char-count" id="director-char-count">0 / 500</span>
+            <button class="btn btn-primary" id="btn-director-submit" type="button"><span class="btn-text">Отправить идею</span></button>
+          </div>
+        </div>
+        <div class="director-error" id="director-error" role="alert"></div>
+        <div class="director-status" id="director-status"></div>
       </div>
     </div>
 

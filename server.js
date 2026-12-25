@@ -12,10 +12,14 @@ import {
   RoomError,
   validateInput,
   sanitizeSnapshot,
+  sanitizeText,
   publicRoom,
   ROOM_LIMITS,
 } from './server/rooms.js';
 import { ChaosAiService, sanitizeChaosContext } from './server/chaosAi.js';
+import { DirectorAiService } from './server/directorAi.js';
+import { DirectorManager } from './server/director.js';
+import { isDirectorMode } from './public/js/game/director.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +78,12 @@ export function createAppServer(opts = {}) {
       fetchImpl: opts.fetchImpl || globalThis.fetch,
       rng: opts.rng,
     });
+  const directorAi =
+    opts.directorAi ||
+    new DirectorAiService({
+      env,
+      fetchImpl: opts.fetchImpl || globalThis.fetch,
+    });
   const allowChaos = createRateLimiter({
     windowMs: Number(env.CHAOS_RATE_WINDOW_MS) || 60000,
     max: Number(env.CHAOS_RATE_MAX) || 30,
@@ -89,11 +99,28 @@ export function createAppServer(opts = {}) {
       rooms: rooms.roomCount(),
       players: httpServer ? io.engine.clientsCount : 0,
       chaosAi: { provider: ai.provider, configured: ai.aiConfigured, fallback: 'local' },
+      directorAi: directorAi.info(),
     });
   });
 
   app.get('/api/chaos/status', (_req, res) => {
     res.json({ ok: true, ...chaosAi.info() });
+  });
+
+  // Безопасный статус AI Chaos Director: только имя провайдера и флаги,
+  // без ключей, промптов и внутренних деталей.
+  app.get('/api/director/status', (_req, res) => {
+    const info = directorAi.info();
+    res.json({
+      ok: true,
+      provider: info.provider,
+      enabled: info.enabled,
+      configured: info.configured,
+      fallback: info.fallback,
+      activeRuns: director.runCount(),
+      promptMaxLength: 500,
+      waitMs: director.defaultWaitMs,
+    });
   });
 
   // Chaos Prompt AI: сервер сам валидирует контекст и ответ модели,
@@ -143,6 +170,27 @@ export function createAppServer(opts = {}) {
     serveClient: true,
   });
 
+  // ---------------------------------------------------------------- AI Chaos Director
+  // Работает только для комнат/забегов Chaos Mode + Endless. Колбэки рассылают
+  // обновления и канонический результат всем участникам (или solo-сокету).
+  const director =
+    opts.director ||
+    new DirectorManager({
+      ai: opts.directorAi || directorAi,
+      env,
+      waitMs: opts.directorWaitMs,
+      onUpdate: (run, state) => {
+        const payload = { runId: run.id, run: state };
+        if (run.code) io.to(run.code).emit('director:update', payload);
+        else for (const id of run.order) io.to(id).emit('director:update', payload);
+      },
+      onResult: (run, result) => {
+        const payload = { runId: run.id, result };
+        if (run.code) io.to(run.code).emit('director:result', payload);
+        else for (const id of run.order) io.to(id).emit('director:result', payload);
+      },
+    });
+
   // ---------------------------------------------------------------- Socket.IO
   function emitRoom(room, extra = {}) {
     if (!room) return;
@@ -158,9 +206,11 @@ export function createAppServer(opts = {}) {
     const result = rooms.leave(socket.id);
     socket.leave(code);
     if (result.roomClosed) {
+      director.cancelRoom(code);
       return { room: null, code };
     }
     if (wasHost && wasPlaying) {
+      director.cancelRoom(code);
       const room = rooms.resetToLobby(before, 'host-left');
       io.to(code).emit('game:abort', {
         reason: 'host-left',
@@ -171,6 +221,9 @@ export function createAppServer(opts = {}) {
     }
     const payload = { room: result.room, reason: wasHost ? 'host-changed' : reason };
     io.to(code).emit('room:update', payload);
+    // Поданная идея Director сохраняется; выход из лобби/боя без подачи
+    // означает, что этот игрок больше не ждёт своей очереди.
+    director.markPlayerLeft(socket.id, code);
     if (wasPlaying && !wasHost) {
       io.to(code).emit('room:player-left', { playerId: socket.id, room: result.room });
     }
@@ -190,8 +243,9 @@ export function createAppServer(opts = {}) {
   }
 
   function fail(reply, err) {
-    if (err instanceof RoomError) reply({ ok: false, error: err.code, message: err.message });
-    else reply({ ok: false, error: 'server_error', message: 'Внутренняя ошибка сервера' });
+    if (err instanceof RoomError || err?.name === 'RoomError' || err?.name === 'DirectorError') {
+      reply({ ok: false, error: err.code, message: err.message });
+    } else reply({ ok: false, error: 'server_error', message: 'Внутренняя ошибка сервера' });
   }
 
   function requireRoom(socket) {
@@ -213,6 +267,7 @@ export function createAppServer(opts = {}) {
           name: data.name,
           classId: data.classId,
           mode: data.mode,
+          endless: data.endless,
         });
         socket.join(res.room.code);
         reply({ ok: true, ...res });
@@ -285,13 +340,105 @@ export function createAppServer(opts = {}) {
       }
     });
 
+    socket.on('room:endless', (payload, ack) => {
+      const reply = safeReply(ack);
+      try {
+        const room = requireRoom(socket);
+        const updated = rooms.setEndless(socket.id, payload?.endless);
+        reply({ ok: true, room: updated });
+        emitRoom(room);
+      } catch (err) {
+        fail(reply, err);
+      }
+    });
+
+    // Solo-забег Chaos Mode + Endless: сервер сам создаёт run ID и участника
+    // из socket.id (клиентские идентификаторы не принимаются).
+    socket.on('director:start', (payload, ack) => {
+      const reply = safeReply(ack);
+      try {
+        if (!socketRateGuard(socket, 'director', 10, 10000)) {
+          throw new RoomError('rate_limited', 'Слишком много запросов');
+        }
+        if (rooms.findByPlayer(socket.id)) {
+          throw new RoomError('in_room', 'В комнате Director запускается через старт боя');
+        }
+        const data = payload && typeof payload === 'object' ? payload : {};
+        if (!isDirectorMode(data.mode, data.endless)) {
+          throw new RoomError('director_mode_required', 'AI Chaos Director доступен только в Chaos Mode + Endless');
+        }
+        director.cancelActiveForPlayer(socket.id);
+        const run = director.startRun({
+          mode: data.mode,
+          endless: data.endless,
+          code: null,
+          participants: [
+            { id: socket.id, name: sanitizeText(data.name, 24, 'Выживший') },
+          ],
+        });
+        reply({ ok: true, run });
+      } catch (err) {
+        fail(reply, err);
+      }
+    });
+
+    // Подача идеи: runId обязателен, playerId берётся только из socket.id.
+    // Поле playerId/name и прочие поля payload игнорируются.
+    socket.on('director:submit', (payload, ack) => {
+      const reply = safeReply(ack);
+      try {
+        if (!socketRateGuard(socket, 'directorSubmit', 10, 10000)) {
+          throw new RoomError('rate_limited', 'Слишком много запросов');
+        }
+        const data = payload && typeof payload === 'object' ? payload : {};
+        const outcome = director.submit({
+          runId: data.runId,
+          playerId: socket.id,
+          prompt: data.prompt,
+        });
+        if (outcome.processing && typeof outcome.processing.catch === 'function') {
+          outcome.processing.catch(() => {});
+        }
+        reply({ ok: true, run: outcome.run });
+      } catch (err) {
+        fail(reply, err);
+      }
+    });
+
+    socket.on('director:state', (payload, ack) => {
+      const reply = safeReply(ack);
+      try {
+        if (!socketRateGuard(socket, 'directorState', 30, 10000)) {
+          throw new RoomError('rate_limited', 'Слишком много запросов');
+        }
+        const data = payload && typeof payload === 'object' ? payload : {};
+        const state = director.getState({ runId: data.runId, playerId: socket.id });
+        reply({ ok: true, run: state.run, result: state.result });
+      } catch (err) {
+        fail(reply, err);
+      }
+    });
+
     socket.on('room:start', (_payload, ack) => {
       const reply = safeReply(ack);
       try {
         const room = requireRoom(socket);
         const updated = rooms.startGame(socket.id);
-        reply({ ok: true, room: updated });
-        io.to(room.code).emit('game:start', { room: updated, startedBy: socket.id });
+        let directorRun = null;
+        if (isDirectorMode(updated.mode, updated.endless)) {
+          directorRun = director.startRun({
+            mode: updated.mode,
+            endless: updated.endless,
+            code: room.code,
+            participants: updated.players.map((p) => ({ id: p.id, name: p.name })),
+          });
+        }
+        reply({ ok: true, room: updated, director: directorRun });
+        io.to(room.code).emit('game:start', {
+          room: updated,
+          startedBy: socket.id,
+          director: directorRun,
+        });
       } catch (err) {
         fail(reply, err);
       }
@@ -372,6 +519,8 @@ export function createAppServer(opts = {}) {
 
     socket.on('disconnect', () => {
       leaveCurrent(socket, 'disconnect');
+      // Solo-забеги не привязаны к комнате: отмечаем выход по socket.id.
+      director.markPlayerLeft(socket.id);
     });
   });
 
@@ -387,6 +536,11 @@ export function createAppServer(opts = {}) {
 
   function close() {
     return new Promise((resolve) => {
+      try {
+        director.shutdown();
+      } catch {
+        /* ignore */
+      }
       try {
         io.close();
       } catch {
@@ -408,6 +562,8 @@ export function createAppServer(opts = {}) {
     io,
     rooms,
     chaosAi,
+    directorAi,
+    director,
     start,
     close,
     limits: ROOM_LIMITS,

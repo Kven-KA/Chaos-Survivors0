@@ -192,6 +192,7 @@ export function publicRoom(room) {
     code: room.code,
     hostId: room.hostId,
     mode: room.mode,
+    endless: !!room.endless,
     state: room.state,
     maxPlayers: ROOM_LIMITS.maxPlayers,
     players: room.players.map((p) => ({
@@ -268,12 +269,15 @@ export class RoomManager {
     const name = sanitizeText(payload.name, ROOM_LIMITS.nameMax, 'Выживший');
     const classId = normalizeClassId(payload.classId);
     const mode = normalizeMode(payload.mode);
+    // Endless-флаг имеет смысл только вместе с Chaos Mode (AI Chaos Director).
+    const endless = mode === 'chaos' && payload.endless === true;
     const code = this._generateCode();
     const player = { id, name, classId, ready: true, joinedAt: this.now() };
     const room = {
       code,
       hostId: id,
       mode,
+      endless,
       state: 'lobby',
       players: [player],
       createdAt: this.now(),
@@ -374,6 +378,24 @@ export class RoomManager {
     if (room.hostId !== playerId) throw new RoomError('not_host', 'Только хост может менять режим');
     if (room.state !== 'lobby') throw new RoomError('room_busy', 'Нельзя менять режим во время боя');
     room.mode = normalizeMode(mode);
+    if (room.mode !== 'chaos') room.endless = false;
+    for (const p of room.players) {
+      if (p.id !== room.hostId) p.ready = false;
+    }
+    return publicRoom(room);
+  }
+
+  // Хост включает/выключает Endless поверх Chaos Mode (только в лобби).
+  setEndless(playerId, endless) {
+    const found = this._getSession(playerId);
+    if (!found) throw new RoomError('not_in_room', 'Вы не в комнате');
+    const { room } = found;
+    if (room.hostId !== playerId) throw new RoomError('not_host', 'Только хост может менять режим');
+    if (room.state !== 'lobby') throw new RoomError('room_busy', 'Нельзя менять режим во время боя');
+    if (endless && room.mode !== 'chaos') {
+      throw new RoomError('chaos_required', 'Endless для Director доступен только в Chaos Mode');
+    }
+    room.endless = !!endless;
     for (const p of room.players) {
       if (p.id !== room.hostId) p.ready = false;
     }

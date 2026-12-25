@@ -7,16 +7,18 @@ import { clamp, formatTime, formatNumber } from '../core/utils.js';
 import { renderClassPreview } from '../render/sprites.js';
 
 const $ = (id) => document.getElementById(id);
-const PANEL_IDS = ['ov-pause', 'ov-upgrade', 'ov-victory', 'ov-defeat', 'ov-net-result'];
+const PANEL_IDS = ['ov-pause', 'ov-upgrade', 'ov-victory', 'ov-defeat', 'ov-net-result', 'ov-director'];
 const MODE_NAMES = {
   classic: 'Classic Mode · 15 волн и финальный босс',
   endless: 'Endless Mode · бесконечные волны',
   chaos: 'Chaos Mode · случайные события Хаоса',
+  director: 'Chaos Mode + Endless · AI Chaos Director',
 };
 const MODE_SHORT = {
   classic: 'Classic Mode',
   endless: 'Endless Mode',
   chaos: 'Chaos Mode',
+  director: 'Chaos Mode + Endless · AI Director',
 };
 
 function makeEl(tag, className, text) {
@@ -122,7 +124,32 @@ export class UI {
       btnLobbyCreate: $('btn-lobby-create'),
       btnLobbyJoin: $('btn-lobby-join'),
       lobbyCodeInput: $('lobby-code-input'),
+
+      chaosEndlessWrap: $('chaos-endless-wrap'),
+      chaosEndlessToggle: $('chaos-endless-toggle'),
+      lobbyEndlessWrap: $('lobby-endless-wrap'),
+      lobbyEndlessToggle: $('lobby-endless-toggle'),
+
+      ovDirector: $('ov-director'),
+      directorTitle: $('director-title'),
+      directorSub: $('director-sub'),
+      directorParticipants: $('director-participants'),
+      directorForm: $('director-form'),
+      directorPromptInput: $('director-prompt-input'),
+      directorCharCount: $('director-char-count'),
+      btnDirectorSubmit: $('btn-director-submit'),
+      directorError: $('director-error'),
+      directorStatus: $('director-status'),
+      directorResult: $('director-result'),
+      directorResultBadge: $('director-result-badge'),
+      directorResultTitle: $('director-result-title'),
+      directorResultDesc: $('director-result-desc'),
+      directorResultEffects: $('director-result-effects'),
+      directorResultMix: $('director-result-mix'),
+      btnDirectorResultClose: $('btn-director-result-close'),
     };
+    this._directorRun = null;
+    this._directorResultTimer = null;
 
     this.bind();
   }
@@ -163,6 +190,40 @@ export class UI {
         })
       );
     });
+
+    // Chaos Mode + Endless (AI Chaos Director) в главном меню.
+    this.els.chaosEndlessToggle?.addEventListener('change', (e) => {
+      g.audio.unlock();
+      g.audio.play('select');
+      g.setEndless?.(!!e.target.checked);
+    });
+
+    // AI Chaos Director: форма идеи и сводка результата.
+    this.els.directorPromptInput?.addEventListener('input', () => this._updateDirectorCharCount());
+    this.els.btnDirectorSubmit?.addEventListener('click', async () => {
+      g.audio.unlock();
+      g.audio.play('click');
+      const text = this.els.directorPromptInput?.value || '';
+      this.setDirectorError('');
+      this.els.btnDirectorSubmit.disabled = true;
+      try {
+        const res = await g.submitDirectorPrompt?.(text);
+        if (res && res.ok === false) {
+          this.setDirectorError(res.message || 'Не удалось отправить идею');
+        }
+      } finally {
+        if (this.els.btnDirectorSubmit && !this._directorSubmitted) {
+          this.els.btnDirectorSubmit.disabled = false;
+        }
+      }
+    });
+    this.els.directorPromptInput?.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        this.els.btnDirectorSubmit?.click();
+      }
+    });
+    this.els.btnDirectorResultClose?.addEventListener('click', () => this.hideDirectorResult());
 
     // Выбор класса
     document.querySelectorAll('[data-select-class]').forEach((btn) => {
@@ -305,7 +366,8 @@ export class UI {
       this.setLobbyStatus('Создаём комнату…');
       try {
         const classId = this.els.lobbyClass?.value || g.classId || 'archer';
-        await nc.createRoom({ name: 'Выживший', classId, mode: g.mode });
+        const roomMode = g.mode === 'chaos' && g.endless ? 'chaos' : g.mode;
+        await nc.createRoom({ name: 'Выживший', classId, mode: roomMode, endless: g.mode === 'chaos' && !!g.endless });
         this.renderLobby(nc.room);
         this.setLobbyStatus(`Комната ${nc.room.code} создана. Передайте код друзьям!`);
       } catch (err) {
@@ -377,6 +439,19 @@ export class UI {
       }
     });
 
+    this.els.lobbyEndlessToggle?.addEventListener('change', async (e) => {
+      g.audio.unlock();
+      g.audio.play('click');
+      if (!nc.inRoom || !nc.isHost) return;
+      try {
+        await nc.setEndless(!!e.target.checked);
+        this.renderLobby(nc.room);
+      } catch (err) {
+        e.target.checked = !!nc.room?.endless;
+        this.setLobbyStatus(err?.message || 'Не удалось изменить режим', true);
+      }
+    });
+
     nc.on('connection', (info) => {
       if (!info.connected && g.state === 'lobby') {
         this.setLobbyStatus(info.error || 'Нет связи с сервером', true);
@@ -411,7 +486,7 @@ export class UI {
       this.renderClassPreviews();
     }
     if (name === 'mageSpec') {
-      const m = this.game.mode === 'endless' ? 'endless' : this.game.mode === 'chaos' ? 'chaos' : 'classic';
+      const m = this._modeKey(this.game.mode, this.game.endless);
       if (this.els.mageSpecModeLabel) {
         this.els.mageSpecModeLabel.textContent = `Маг · ${MODE_SHORT[m] || MODE_SHORT.classic}`;
       }
@@ -421,6 +496,12 @@ export class UI {
     }
   }
 
+  _modeKey(mode, endless) {
+    if (mode === 'endless') return 'endless';
+    if (mode === 'chaos') return endless ? 'director' : 'chaos';
+    return 'classic';
+  }
+
   updateModeSelection(mode) {
     const current = mode === 'endless' ? 'endless' : mode === 'chaos' ? 'chaos' : 'classic';
     document.querySelectorAll('[data-select-mode]').forEach((btn) => {
@@ -428,12 +509,22 @@ export class UI {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
+    const directorOn = current === 'chaos' && !!this.game.endless;
+    if (this.els.chaosEndlessWrap) {
+      this.els.chaosEndlessWrap.classList.toggle('hidden', current !== 'chaos');
+      if (current !== 'chaos' && this.els.chaosEndlessToggle) this.els.chaosEndlessToggle.checked = false;
+    }
+    if (this.els.chaosEndlessToggle) {
+      const wanted = directorOn;
+      if (this.els.chaosEndlessToggle.checked !== wanted) this.els.chaosEndlessToggle.checked = wanted;
+    }
+    const labelKey = this._modeKey(current, this.game.endless);
     if (this.els.classModeLabel) {
-      this.els.classModeLabel.textContent = MODE_NAMES[current];
+      this.els.classModeLabel.textContent = MODE_NAMES[labelKey];
     }
     if (this.els.lobbyModeNote) {
       const room = this.game.netClient?.room;
-      const m = room?.mode || current;
+      const m = room ? this._modeKey(room.mode, room.endless) : labelKey;
       this.els.lobbyModeNote.textContent = `Режим: ${MODE_SHORT[m] || MODE_NAMES[m]}`;
     }
   }
@@ -509,8 +600,16 @@ export class UI {
       this.els.lobbyPlayerCount.textContent = `${room ? room.players.length : 0} / 4`;
     }
     if (this.els.lobbyModeNote) {
-      const m = room?.mode || this.game.mode;
+      const m = room ? this._modeKey(room.mode, room.endless) : this._modeKey(this.game.mode, this.game.endless);
       this.els.lobbyModeNote.textContent = `Режим: ${MODE_SHORT[m] || MODE_NAMES[m]}`;
+    }
+    if (this.els.lobbyEndlessWrap) {
+      const chaosRoom = !!room && room.mode === 'chaos';
+      this.els.lobbyEndlessWrap.classList.toggle('hidden', !chaosRoom);
+      if (this.els.lobbyEndlessToggle) {
+        this.els.lobbyEndlessToggle.checked = !!room?.endless;
+        this.els.lobbyEndlessToggle.disabled = !chaosRoom || !isHost || room.state !== 'lobby';
+      }
     }
 
     const cont = this.els.lobbyPlayers;
@@ -586,7 +685,10 @@ export class UI {
     this.hideAllPanels();
     this.hidePause();
     const source = opts.source || 'wave';
-    const endless = opts.mode === 'endless' || this.game.mode === 'endless';
+    const endless =
+      opts.mode === 'endless' ||
+      this.game.mode === 'endless' ||
+      (typeof this.game.isEndlessRun === 'function' && this.game.isEndlessRun());
     if (source === 'level') {
       this.els.upgradeEyebrow.textContent = `Улучшение за уровень ${opts.level ?? player.level}`;
     } else if (endless) {
@@ -877,10 +979,11 @@ export class UI {
     }
 
     // Волна, цель, время, убийства
-    const endless = g.mode === 'endless';
+    const endless = g.mode === 'endless' || (g.mode === 'chaos' && !!g.endless);
     const chaos = g.mode === 'chaos';
     let waveText;
-    if (endless) waveText = `Волна ${g.wave} · Endless`;
+    if (endless && chaos) waveText = `Волна ${g.wave} · Chaos + Endless`;
+    else if (endless) waveText = `Волна ${g.wave} · Endless`;
     else if (chaos) waveText = `Волна ${clamp(g.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE} · Chaos`;
     else waveText = `Волна ${clamp(g.wave, 1, FINAL_WAVE)} / ${FINAL_WAVE}`;
     this._setText('wave', this.els.hudWave, waveText);
@@ -897,7 +1000,7 @@ export class UI {
       objective = alive > 0 ? `Врагов: ${alive}` : 'Волна зачищена';
     }
     this._setText('objective', this.els.hudObjective, objective);
-    const upcoming = getUpcomingBoss(g.wave, g.mode);
+    const upcoming = getUpcomingBoss(g.wave, endless ? 'endless' : g.mode);
     let bossPreview;
     if (upcoming) {
       bossPreview = `Следующий босс: ${upcoming.name} · волна ${upcoming.wave}`;
@@ -970,6 +1073,187 @@ export class UI {
     bar.classList.add('levelup');
     clearTimeout(this._levelTimer);
     this._levelTimer = setTimeout(() => bar.classList.remove('levelup'), 750);
+  }
+
+  // ============================================================ AI CHAOS DIRECTOR
+  _updateDirectorCharCount() {
+    const input = this.els.directorPromptInput;
+    const limit = Number(this._directorRun?.promptMaxLength) || 500;
+    if (this.els.directorCharCount) {
+      this.els.directorCharCount.textContent = `${(input?.value || '').length} / ${limit}`;
+    }
+  }
+
+  setDirectorError(text) {
+    if (this.els.directorError) this.els.directorError.textContent = text || '';
+  }
+
+  showDirectorPrompt(run, opts = {}) {
+    this._directorRun = run || {};
+    this._directorSubmitted = false;
+    this._directorOpts = opts;
+    this.hideDirectorResult();
+    this.setDirectorError('');
+    const overlay = this.els.ovDirector;
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    const input = this.els.directorPromptInput;
+    const btn = this.els.btnDirectorSubmit;
+    const limit = Number(run?.promptMaxLength) || 500;
+    if (input) {
+      input.value = '';
+      input.maxLength = limit;
+      input.disabled = false;
+    }
+    if (btn) {
+      btn.disabled = false;
+      const label = btn.querySelector('.btn-text');
+      if (label) label.textContent = 'Отправить идею';
+    }
+    if (this.els.directorForm) this.els.directorForm.classList.remove('hidden');
+    if (this.els.directorTitle) {
+      this.els.directorTitle.textContent = opts.isHost ? 'Придумайте хаос для забега' : 'Предложите идею для Хаоса';
+    }
+    this._updateDirectorCharCount();
+    this.updateDirectorPrompt(run || {}, opts);
+    if (!opts.connecting) {
+      setTimeout(() => {
+        if (this._directorRun && !this._directorSubmitted && this.els.ovDirector && !this.els.ovDirector.classList.contains('hidden')) {
+          this.els.directorPromptInput?.focus({ preventScroll: true });
+        }
+      }, 60);
+    }
+  }
+
+  updateDirectorPrompt(run, opts = {}) {
+    if (!run) return;
+    this._directorRun = run;
+    const participants = Array.isArray(run.participants) ? run.participants : [];
+    const cont = this.els.directorParticipants;
+    if (cont) {
+      cont.replaceChildren();
+      for (const p of participants) {
+        const row = makeEl('div', 'director-participant');
+        const shortId = String(p.id || '').slice(0, 8);
+        row.append(makeEl('span', 'director-participant-name', `${p.name || 'Игрок'} · ${shortId}`));
+        let status = 'ждём идею';
+        if (p.submitted) status = '✓ идея принята';
+        else if (p.left) status = 'вышел';
+        row.append(makeEl('span', `director-participant-status${p.submitted ? ' done' : p.left ? ' left' : ''}`, status));
+        cont.appendChild(row);
+      }
+    }
+
+    const connecting = run.state === 'connecting' || opts.connecting;
+    const processing = run.state === 'processing';
+    const collecting = run.state === 'collecting' || !run.state;
+    if (this.els.directorStatus) {
+      if (connecting) {
+        this.els.directorStatus.textContent = 'Связь с сервером…';
+      } else if (processing) {
+        this.els.directorStatus.textContent = 'AI смешивает идеи игроков…';
+      } else if (collecting) {
+        const submitted = Number.isFinite(run.submittedCount) ? run.submittedCount : participants.filter((p) => p.submitted).length;
+        const total = participants.length;
+        const pending = Number.isFinite(run.pendingCount) ? run.pendingCount : Math.max(0, total - submitted);
+        const wait = Number.isFinite(run.waitMs) ? Math.round(run.waitMs / 1000) : 12;
+        this.els.directorStatus.textContent = `Идей получено: ${submitted} / ${total}. Ждём ещё: ${pending}. Обработка начнётся сразу после всех идей или через ${wait} с.`;
+      } else {
+        this.els.directorStatus.textContent = 'Забег уже обработан.';
+      }
+    }
+
+    const submittedSelf = !!opts.submitted || this._directorSubmitted;
+    if (submittedSelf || processing || connecting || !collecting) {
+      if (submittedSelf) this._directorSubmitted = true;
+      const input = this.els.directorPromptInput;
+      const btn = this.els.btnDirectorSubmit;
+      if (input) input.disabled = true;
+      if (btn) {
+        btn.disabled = true;
+        const label = btn.querySelector('.btn-text');
+        if (label && submittedSelf) label.textContent = 'Идея отправлена';
+      }
+    }
+  }
+
+  hideDirectorPrompt(instant = false) {
+    if (this.els.ovDirector) this.els.ovDirector.classList.add('hidden');
+    this._directorRun = null;
+    this._directorSubmitted = false;
+    this.setDirectorError('');
+    if (instant) this.hideDirectorResult();
+  }
+
+  onDirectorResult(result, _ev) {
+    if (!result) return;
+    this.hideDirectorPrompt(false);
+    const box = this.els.directorResult;
+    if (!box) return;
+    const isAi = result.aiGenerated === true;
+    const isMock = result.source === 'mock' || result.provider === 'mock';
+    if (this.els.directorResultBadge) {
+      this.els.directorResultBadge.textContent = isAi
+        ? `AI · ${result.provider || 'provider'}`
+        : isMock
+          ? 'Mock-режим · не AI'
+          : 'Запасной сценарий · не AI';
+      this.els.directorResultBadge.dataset.source = isAi ? 'ai' : isMock ? 'mock' : 'fallback';
+    }
+    if (this.els.directorResultTitle) this.els.directorResultTitle.textContent = result.title || 'Хаос';
+    if (this.els.directorResultDesc) {
+      const reasons = {
+        ai_unavailable: 'ИИ недоступен',
+        ai_disabled: 'ИИ отключён',
+        missing_key: 'не задан API-ключ',
+        quota_exhausted: 'исчерпана квота',
+        timeout: 'таймаут ИИ',
+        invalid_json: 'некорректный JSON от ИИ',
+        invalid_output: 'ответ ИИ не прошёл проверку',
+        provider_error: 'ошибка провайдера',
+        provider_auth: 'ошибка авторизации провайдера',
+        output_too_large: 'слишком большой ответ ИИ',
+        network_unavailable: 'нет связи с сервером',
+        processing_error: 'ошибка обработки',
+      };
+      const reason = result.fallbackReason ? reasons[result.fallbackReason] || result.fallbackReason : '';
+      this.els.directorResultDesc.textContent = `${result.description || ''}${reason ? ` (${reason})` : ''}`;
+    }
+    const effectsCont = this.els.directorResultEffects;
+    if (effectsCont) {
+      effectsCont.replaceChildren();
+      for (const eff of Array.isArray(result.effects) ? result.effects : []) {
+        const row = makeEl('div', 'director-effect');
+        row.append(
+          makeEl('span', 'director-effect-icon', eff.icon || '✦'),
+          makeEl('span', 'director-effect-name', eff.name || eff.id),
+          makeEl('span', 'director-effect-duration', `${Math.round(eff.duration || 0)} с`)
+        );
+        effectsCont.appendChild(row);
+      }
+    }
+    const mixCont = this.els.directorResultMix;
+    if (mixCont) {
+      mixCont.replaceChildren();
+      for (const note of Array.isArray(result.mix) ? result.mix.slice(0, 6) : []) {
+        mixCont.appendChild(makeEl('li', '', note));
+      }
+    }
+    box.classList.remove('hidden');
+    if (this._directorResultTimer) clearTimeout(this._directorResultTimer);
+    this._directorResultTimer = setTimeout(() => this.hideDirectorResult(), 16000);
+  }
+
+  hideDirectorResult() {
+    if (this._directorResultTimer) {
+      clearTimeout(this._directorResultTimer);
+      this._directorResultTimer = null;
+    }
+    this.els.directorResult?.classList.add('hidden');
+  }
+
+  getDirectorPrompt() {
+    return this.els.directorPromptInput?.value || '';
   }
 
   // ============================================================ ЗВУК / РЕКОРДЫ

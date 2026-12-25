@@ -246,7 +246,33 @@ export class ChaosManager {
     this.prefetched = null;
     this.recent = [];
     this._prefetching = false;
+    this.directorEvent = null;
     this._generation = (this._generation || 0) + 1;
+  }
+
+  // Канонический результат AI Chaos Director превращается в обычное событие
+  // Chaos Mode (только allowlisted числовые модификаторы, без нового кода).
+  setDirectorResult(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const rawId = String(result.runId || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(-24);
+    const ev = validateChaosEvent({
+      id: rawId ? `director-${rawId}` : 'director-run',
+      name: result.title,
+      description: result.description,
+      icon: result.icon || '✦',
+      color: result.color || '192, 132, 252',
+      duration: result.duration,
+      warning: result.warning,
+      modifiers: result.modifiers,
+      source: result.aiGenerated ? 'director-ai' : 'director-local',
+    });
+    if (!ev) return null;
+    this.directorEvent = ev;
+    if (this.phase === 'idle') this.timeUntilNext = Math.min(Number.isFinite(this.timeUntilNext) ? this.timeUntilNext : 3, 3);
+    return ev;
   }
 
   setProvider(provider) {
@@ -303,6 +329,12 @@ export class ChaosManager {
   beginWarning(game, context = {}) {
     let ev = this.prefetched;
     this.prefetched = null;
+    if (!ev && this.directorEvent) {
+      ev = { ...this.directorEvent, modifiers: { ...this.directorEvent.modifiers } };
+      // Результат Director задаёт стартовое событие Хаоса один раз,
+      // дальше идут обычные локальные события Chaos Mode.
+      this.directorEvent = null;
+    }
     if (!ev) ev = this.pickLocalEvent();
     if (!ev) return;
     this.current = ev;
