@@ -62,6 +62,14 @@ button {
   color: inherit;
 }
 
+input,
+textarea,
+select,
+[contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 :focus-visible {
   outline: 2px solid #fde68a;
   outline-offset: 3px;
@@ -3233,7 +3241,15 @@ body.touch #joystick-layer {
   background: rgba(10, 8, 20, 0.75);
   color: #f5f3ff;
   font: inherit;
+  font-size: 16px;
   line-height: 1.4;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+.director-input:focus {
+  border-color: rgba(192, 132, 252, 0.85);
+  box-shadow: 0 0 0 3px rgba(192, 132, 252, 0.22);
 }
 .director-input:disabled { opacity: 0.6; }
 .director-input-row {

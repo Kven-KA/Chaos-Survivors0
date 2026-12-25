@@ -81,8 +81,9 @@ export class Input {
   }
 
   onKeyDown(e) {
-    const tag = e.target && e.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target;
+    const tag = target && target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
 
     if (MOVE_KEYS.has(e.code)) {
       this.keys.add(e.code);

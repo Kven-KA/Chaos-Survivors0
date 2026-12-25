@@ -149,6 +149,9 @@ export class UI {
       btnDirectorResultClose: $('btn-director-result-close'),
     };
     this._directorRun = null;
+    this._directorSubmitted = false;
+    this._directorNeedFocus = false;
+    this._directorFocusTimer = null;
     this._directorResultTimer = null;
 
     this.bind();
@@ -205,23 +208,32 @@ export class UI {
       g.audio.play('click');
       const text = this.els.directorPromptInput?.value || '';
       this.setDirectorError('');
+      const request = Symbol();
+      this._directorPending = request;
       this.els.btnDirectorSubmit.disabled = true;
       try {
         const res = await g.submitDirectorPrompt?.(text);
-        if (res && res.ok === false) {
+        if (this._directorPending === request && res?.ok === false) {
           this.setDirectorError(res.message || 'Не удалось отправить идею');
         }
       } finally {
-        if (this.els.btnDirectorSubmit && !this._directorSubmitted) {
-          this.els.btnDirectorSubmit.disabled = false;
+        if (this._directorPending === request) {
+          this._directorPending = null;
+          this.els.btnDirectorSubmit.disabled = !!this.els.directorPromptInput?.disabled;
         }
       }
     });
     this.els.directorPromptInput?.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      if (e.key !== 'Enter' && e.code !== 'Enter') return;
+      if (e.isComposing || e.keyCode === 229) return;
+      // Shift+Enter оставляет перенос строки; Enter отправляет идею.
+      if (e.shiftKey) return;
+      if (e.repeat) {
         e.preventDefault();
-        this.els.btnDirectorSubmit?.click();
+        return;
       }
+      e.preventDefault();
+      this.els.btnDirectorSubmit?.click();
     });
     this.els.btnDirectorResultClose?.addEventListener('click', () => this.hideDirectorResult());
 
@@ -1088,10 +1100,34 @@ export class UI {
     if (this.els.directorError) this.els.directorError.textContent = text || '';
   }
 
+  _clearDirectorFocusTimer() {
+    if (this._directorFocusTimer) {
+      clearTimeout(this._directorFocusTimer);
+      this._directorFocusTimer = null;
+    }
+  }
+
+  _scheduleDirectorFocus() {
+    this._clearDirectorFocusTimer();
+    this._directorFocusTimer = setTimeout(() => {
+      this._directorFocusTimer = null;
+      if (!this._directorNeedFocus) return;
+      const input = this.els.directorPromptInput;
+      const overlay = this.els.ovDirector;
+      if (!input || !overlay || overlay.classList.contains('hidden')) return;
+      if (input.disabled || this._directorSubmitted) return;
+      input.focus({ preventScroll: true });
+      if (document.activeElement === input) this._directorNeedFocus = false;
+    }, 60);
+  }
+
   showDirectorPrompt(run, opts = {}) {
+    this._directorPending = null;
     this._directorRun = run || {};
     this._directorSubmitted = false;
     this._directorOpts = opts;
+    this._directorNeedFocus = true;
+    this._clearDirectorFocusTimer();
     this.hideDirectorResult();
     this.setDirectorError('');
     const overlay = this.els.ovDirector;
@@ -1116,13 +1152,6 @@ export class UI {
     }
     this._updateDirectorCharCount();
     this.updateDirectorPrompt(run || {}, opts);
-    if (!opts.connecting) {
-      setTimeout(() => {
-        if (this._directorRun && !this._directorSubmitted && this.els.ovDirector && !this.els.ovDirector.classList.contains('hidden')) {
-          this.els.directorPromptInput?.focus({ preventScroll: true });
-        }
-      }, 60);
-    }
   }
 
   updateDirectorPrompt(run, opts = {}) {
@@ -1164,21 +1193,27 @@ export class UI {
     }
 
     const submittedSelf = !!opts.submitted || this._directorSubmitted;
-    if (submittedSelf || processing || connecting || !collecting) {
-      if (submittedSelf) this._directorSubmitted = true;
-      const input = this.els.directorPromptInput;
-      const btn = this.els.btnDirectorSubmit;
-      if (input) input.disabled = true;
-      if (btn) {
-        btn.disabled = true;
-        const label = btn.querySelector('.btn-text');
-        if (label && submittedSelf) label.textContent = 'Идея отправлена';
-      }
+    if (submittedSelf) this._directorSubmitted = true;
+    const editable = collecting && !connecting && !processing && !submittedSelf;
+    const input = this.els.directorPromptInput;
+    const btn = this.els.btnDirectorSubmit;
+    if (input) input.disabled = !editable;
+    if (btn) {
+      btn.disabled = !editable || !!this._directorPending;
+      const label = btn.querySelector('.btn-text');
+      if (label) label.textContent = submittedSelf ? 'Идея отправлена' : 'Отправить идею';
     }
+    if (editable && this._directorNeedFocus) this._scheduleDirectorFocus();
+    else if (!editable) this._clearDirectorFocusTimer();
   }
 
   hideDirectorPrompt(instant = false) {
+    this._directorPending = null;
+    this._directorNeedFocus = false;
+    this._clearDirectorFocusTimer();
     if (this.els.ovDirector) this.els.ovDirector.classList.add('hidden');
+    const input = this.els.directorPromptInput;
+    if (input && document.activeElement === input) input.blur();
     this._directorRun = null;
     this._directorSubmitted = false;
     this.setDirectorError('');
